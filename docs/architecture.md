@@ -162,6 +162,7 @@ Args/returns are JSON-serialized camelCase (serde `rename_all = "camelCase"`).
 | `start_recording` | — | `()` | Start the key-polling thread |
 | `stop_recording` | — | `{timestampMs, key, action}[]` | Stop polling, return recorded events |
 | `set_hard_corners` | `enabled: bool` | `()` | Toggle Windows 11 DWM corner rounding on the calling window (`true` = square). No-op off-Windows; used by compact mode |
+| `check_input_access` | `gameProcess` | `{appElevated, gameRunning, gameElevated, blocked}` | Detect the UIPI mismatch (elevated game, standard app) that silently drops injected input (`runner/elevation.rs`) |
 | `list_processes` | — | `{pid, name, title?, friendly?}[]` | Snapshot of running processes for the Settings → Auto-stop picker: deduped by exe name (case-insensitive), sorted, with the first visible window title and a version-resource friendly name (`FileDescription` → `ProductName`) per process. Empty off-Windows |
 
 `PotionConfig`/`SkillConfig` are the backend shapes (`src-tauri/src/runner/potions.rs`,
@@ -176,6 +177,7 @@ Args/returns are JSON-serialized camelCase (serde `rename_all = "camelCase"`).
 | `macro-step` | Rust → frontend | `{sessionId, stepIndex}` | skills progress, capped near 60 Hz |
 | `macro-finished` | Rust → frontend | `{sessionId, channel, cycle, reason: "repeat-complete"\|"injection-failure", error?}` | channel completion or worker failure |
 | `macro-auto-stopped` | Rust → frontend | `{sessionId, reason: "focus-lost"}` | once, when the focus monitor stops a run |
+| `macro-paused` | Rust → frontend | `{sessionId, paused}` | each pause-mode focus transition |
 
 `macro-finished` does **not** fire for manual stops; the
 frontend resets running state on `stop_all` itself. `macro-auto-stopped` fires only
@@ -299,6 +301,20 @@ the command before switching and rejects overlapping channel keys. See
   A sample with no foreground window resets the grace timer. The provider is abstracted behind `ForegroundProvider` (like
   `InjectorFactory`), so tests script the foreground with a mock. Windows-only; no-op
   fallback elsewhere.
+- **Pause mode** (`autoStop.onFocusLoss = "pause"`): `start_combo_inner` sets the shared
+  `AppState.paused` flag *before* spawning channels, so nothing is injected until the
+  monitor (polling every 100 ms, no grace period) sees the game focused. Any other
+  foreground process sets the flag again. Flag changes happen under `switch_lock` with a
+  generation check (`set_paused_if_current`), so a stale monitor cannot freeze a newer
+  run, and each transition emits `macro-paused`. Loops check the flag before every key
+  and cut holds/delays short via `sleep_precise_while`; on pause they call
+  `KeyReleaseGuard::release_all`, wait, and restart the interrupted cycle (uncounted).
+  Stop always clears the flag. See [ADR 0006](decisions/0006-pause-on-focus-loss.md).
+- **Emergency stop** is handled natively first: the global-shortcut handler in `lib.rs`
+  calls `stop_all_inner` on a worker thread for the `__emergency_stop__` id, then emits
+  `macro-hotkey` so the UI cancels recording and runs its normal teardown.
+- **Single instance**: `tauri-plugin-single-instance` focuses the running window instead
+  of starting a second process that would contend for the same shortcuts and keys.
 - **Process enumeration** (`processes.rs`) is shared by the monitor's game matching and
   the Settings picker (`list_processes`), with two cost tiers: `running_processes()`
   (names only, `CreateToolhelp32Snapshot`) is what the monitor polls at 4 Hz;

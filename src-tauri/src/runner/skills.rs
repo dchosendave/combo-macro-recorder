@@ -8,7 +8,7 @@ use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Runtime};
 
 use super::injector::{parse_key, KeyInjector, KeyReleaseGuard};
-use super::timing::{set_high_priority, sleep_precise};
+use super::timing::{set_high_priority, sleep_precise_while, wait_while_paused};
 use super::AppState;
 
 #[derive(Deserialize, Clone)]
@@ -69,10 +69,26 @@ fn step_keys(steps: &[SkillStep]) -> Vec<Key> {
 /// All presses go through a [`KeyReleaseGuard`], whose `Drop` releases the
 /// right-click and every step key on normal return, Repeat-N completion,
 /// cancellation, or panic.
+#[cfg(test)]
 fn run_skills<R: Runtime>(
     config: SkillConfig,
     app: AppHandle<R>,
     running: Arc<AtomicBool>,
+    session_id: u64,
+    injector: &mut dyn KeyInjector,
+) -> Result<(), String> {
+    run_skills_gated(config, app, running, &AtomicBool::new(false), session_id, injector)
+}
+
+/// [`run_skills`] honoring a pause flag (focus lost in pause mode). A pause
+/// releases right-click and every step key, waits, then restarts the
+/// interrupted cycle from its first step so no KeyUp is ever orphaned. The
+/// interrupted cycle is not counted toward Repeat-N.
+fn run_skills_gated<R: Runtime>(
+    config: SkillConfig,
+    app: AppHandle<R>,
+    running: Arc<AtomicBool>,
+    paused: &AtomicBool,
     session_id: u64,
     injector: &mut dyn KeyInjector,
 ) -> Result<(), String> {
@@ -81,18 +97,34 @@ fn run_skills<R: Runtime>(
     let mut cycle: u64 = 0;
     let mut last_progress = Instant::now() - Duration::from_millis(16);
     let mut last_activation = last_progress;
+    let mut dirty = false;
+    let mut right_click_held = false;
+    let active = || running.load(Ordering::SeqCst) && !paused.load(Ordering::SeqCst);
 
     let mut guard =
         KeyReleaseGuard::new(injector, step_keys(&config.steps), config.hold_right_click);
 
-    if config.hold_right_click {
-        guard.press_right_click()?;
-    }
-
-    while running.load(Ordering::SeqCst) {
+    'run: while running.load(Ordering::SeqCst) {
+        if paused.load(Ordering::SeqCst) {
+            if dirty {
+                guard.release_all()?;
+                dirty = false;
+                right_click_held = false;
+            }
+            wait_while_paused(&running, paused);
+            continue;
+        }
+        if config.hold_right_click && !right_click_held {
+            guard.press_right_click()?;
+            right_click_held = true;
+            dirty = true;
+        }
         for (step_index, step) in config.steps.iter().enumerate() {
             if !running.load(Ordering::SeqCst) {
-                break;
+                break 'run;
+            }
+            if paused.load(Ordering::SeqCst) {
+                continue 'run;
             }
             // Progress is visual-only. Cap it near 60 Hz so zero-delay loops
             // cannot overwhelm the webview or affect injection timing.
@@ -105,11 +137,12 @@ fn run_skills<R: Runtime>(
             }
             match step {
                 SkillStep::Delay { ms } => {
-                    sleep_precise(*ms, &running);
+                    sleep_precise_while(*ms, active);
                 }
                 SkillStep::KeyDown { key } => {
                     if let Some(key) = parse_key(key) {
                         guard.press(key)?;
+                        dirty = true;
                     }
                 }
                 SkillStep::KeyUp { key } => {
@@ -120,6 +153,7 @@ fn run_skills<R: Runtime>(
             }
         }
         if !running.load(Ordering::SeqCst) { break; }
+        if paused.load(Ordering::SeqCst) { continue; }
         cycle += 1;
         if last_activation.elapsed() >= Duration::from_millis(16) {
           let _ = app.emit(
@@ -159,10 +193,11 @@ pub(crate) fn spawn_skills<R: Runtime>(
     if let Some(error) = injector.error() { return Err(error); }
     let running = state.skills.running.clone();
     running.store(true, Ordering::SeqCst);
+    let paused = state.paused.clone();
 
     let app = app.clone();
     let handle = thread::spawn(move || super::run_worker(&app, &running, session_id, "skills", &mut *injector,
-        |injector| run_skills(config, app.clone(), running.clone(), session_id, injector)));
+        |injector| run_skills_gated(config, app.clone(), running.clone(), &paused, session_id, injector)));
 
     *state.skills.handle.lock() = Some(handle);
     Ok(())
@@ -422,5 +457,64 @@ mod tests {
             "empty skill combos must not spawn a thread"
         );
         assert!(!state.skills.running.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn pause_releases_everything_and_restarts_the_cycle() {
+        let mut injector = MockInjector::default();
+        let log = injector.log();
+        let running = Arc::new(AtomicBool::new(true));
+        let paused = Arc::new(AtomicBool::new(false));
+        let (running_clone, paused_clone) = (running.clone(), paused.clone());
+
+        let handle = std::thread::spawn(move || {
+            run_skills_gated(
+                SkillConfig::for_test(
+                    vec![
+                        SkillStep::KeyDown { key: "1".into() },
+                        SkillStep::Delay { ms: 2000 },
+                        SkillStep::KeyUp { key: "1".into() },
+                    ],
+                    true,
+                    "count",
+                    1,
+                ),
+                app_handle(),
+                running_clone,
+                &paused_clone,
+                1,
+                &mut injector,
+            )
+        });
+
+        let wait_for = |len: usize| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while log.lock().len() < len {
+                assert!(Instant::now() < deadline, "timed out waiting for {len} events");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        wait_for(2); // right-click + key 1 held during the long delay
+        paused.store(true, Ordering::SeqCst);
+        wait_for(5); // pause cuts the delay and releases everything
+        std::thread::sleep(Duration::from_millis(30)); // nothing more while paused
+        assert_eq!(
+            log.lock().clone(),
+            vec![
+                InjectedEvent::PressRightClick,
+                InjectedEvent::Press(Key::Unicode('1')),
+                InjectedEvent::ReleaseRightClick,
+                InjectedEvent::Release(Key::Unicode('1')),
+                InjectedEvent::Release(Key::Unicode('1')),
+            ]
+        );
+        paused.store(false, Ordering::SeqCst);
+        wait_for(7); // resume restarts from step 0 with right-click re-held
+        assert_eq!(
+            log.lock()[5..7].to_vec(),
+            vec![InjectedEvent::PressRightClick, InjectedEvent::Press(Key::Unicode('1'))]
+        );
+        running.store(false, Ordering::SeqCst);
+        handle.join().unwrap().unwrap();
     }
 }

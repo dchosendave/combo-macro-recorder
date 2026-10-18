@@ -11,12 +11,15 @@ import type { RunStopReason } from "@/runner/use-macro-runner"
 
 type AppHeaderProps = {
   running: boolean
+  paused?: boolean
   elapsed: number
   fileName: string | null
   isDirty: boolean
   isProcessing: boolean
   lastSavedAt?: number | null
   canRun: boolean
+  /** Why Run is unavailable; shown as the disabled button's tooltip. */
+  runBlocker?: string | null
   compactMode: boolean
   lastStopReason?: RunStopReason | null
   onToggleRunning: () => void
@@ -34,7 +37,7 @@ type AppHeaderProps = {
 }
 
 export function AppHeader({
-  running, elapsed, fileName, isDirty, isProcessing, canRun, compactMode,
+  running, paused = false, elapsed, fileName, isDirty, isProcessing, canRun, runBlocker = null, compactMode,
   lastStopReason = null, onToggleRunning, onReset, onOpen, onNew, onSave,
   onSaveAs, recentFiles, onOpenRecent, onClearRecent, comboFiles,
   onRequestComboFiles, onSelectComboFile,
@@ -66,9 +69,14 @@ export function AppHeader({
           </DropdownMenuContent>
         </DropdownMenu>
         {isDirty && <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300">Unsaved</Badge>}
-        <Badge variant={running ? "default" : "secondary"} className="min-w-[84px] justify-center gap-1.5" title={!running && lastStopReason ? `Last result: ${stopReasonLabel[lastStopReason]}` : undefined}>
-          <span className={`size-2 rounded-full ${running ? "bg-green-500" : "bg-muted-foreground"}`} />
-          {running ? `Running · ${formatElapsed(elapsed)}` : "Stopped"}
+        <Badge
+          variant={running ? "default" : "secondary"}
+          className={`min-w-[84px] justify-center gap-1.5 ${paused ? "bg-amber-500 text-white" : ""}`}
+          title={paused ? "Paused until the game window is in front" : !running && lastStopReason ? `Last result: ${stopReasonLabel[lastStopReason]}` : undefined}
+          aria-live="polite"
+        >
+          <span className={`size-2 rounded-full ${paused ? "bg-white" : running ? "bg-green-500" : "bg-muted-foreground"}`} />
+          {paused ? `Waiting for game · ${formatElapsed(elapsed)}` : running ? `Running · ${formatElapsed(elapsed)}` : lastStopReason ? `Stopped · ${stopReasonLabel[lastStopReason]}` : "Stopped"}
         </Badge>
       </div>
 
@@ -76,7 +84,9 @@ export function AppHeader({
         {running && !compactMode ? (
           <Button size="sm" variant="destructive" onClick={onToggleRunning}><Square className="size-4" /> Stop</Button>
         ) : (
-          <Button size="sm" className="bg-green-600 text-white hover:bg-green-700" onClick={onToggleRunning} disabled={!running && (!canRun || isProcessing)}><Play className="size-4" /> Run</Button>
+          <span title={runBlocker ?? undefined} className="inline-flex">
+            <Button size="sm" className="bg-green-600 text-white hover:bg-green-700" onClick={onToggleRunning} disabled={!running && (!canRun || !!runBlocker || isProcessing)} aria-description={runBlocker ?? undefined}><Play className="size-4" /> Run</Button>
+          </span>
         )}
 
         <DropdownMenu>

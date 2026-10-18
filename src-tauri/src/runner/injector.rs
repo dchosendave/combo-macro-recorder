@@ -140,16 +140,28 @@ impl<'a> KeyReleaseGuard<'a> {
         self.injector.press_right_click();
         self.injector.error().map_or(Ok(()), Err)
     }
-}
 
-impl Drop for KeyReleaseGuard<'_> {
-    fn drop(&mut self) {
+    /// Releases right-click (when owned) and every guarded key without
+    /// dropping the guard — used when a run pauses mid-cycle so nothing stays
+    /// held while the game is in the background.
+    pub(crate) fn release_all(&mut self) -> Result<(), String> {
+        self.release_everything();
+        self.injector.error().map_or(Ok(()), Err)
+    }
+
+    fn release_everything(&mut self) {
         if self.release_right_click {
             self.injector.release_right_click();
         }
         for key in &self.keys {
             self.injector.release(*key);
         }
+    }
+}
+
+impl Drop for KeyReleaseGuard<'_> {
+    fn drop(&mut self) {
+        self.release_everything();
     }
 }
 

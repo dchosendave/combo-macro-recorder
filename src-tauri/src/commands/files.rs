@@ -10,6 +10,51 @@ pub struct ComboFileEntry {
     pub path: String,
 }
 
+/// Combo files are small JSON documents; anything larger is not a combo and
+/// must not be pulled into memory (or into the WebView) wholesale.
+const MAX_COMBO_BYTES: u64 = 4 * 1024 * 1024;
+/// Jitbit macros are plain text; long recordings stay far below this.
+const MAX_JITBIT_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Defense in depth for the file commands: the WebView may only touch
+/// absolute paths with an expected extension, so a compromised or buggy
+/// frontend cannot read or overwrite arbitrary files such as executables,
+/// configuration, or relative paths resolved against the working directory.
+fn checked_path<'a>(path: &'a str, extensions: &[&str], kind: &str) -> Result<&'a Path, String> {
+    let path = Path::new(path);
+    if !path.is_absolute() {
+        return Err(format!("{kind} path must be absolute"));
+    }
+    let allowed = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| extensions.iter().any(|allowed| ext.eq_ignore_ascii_case(allowed)));
+    if !allowed {
+        return Err(format!("{kind} files must use the .{} extension", extensions.join(" or .")));
+    }
+    Ok(path)
+}
+
+fn combo_path(path: &str) -> Result<&Path, String> {
+    checked_path(path, &["json"], "Combo")
+}
+
+/// Reads at most `limit` bytes, rejecting larger files before allocating.
+fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("Path is not a file".into());
+    }
+    if metadata.len() > limit {
+        return Err(format!("File is too large ({} KB limit)", limit / 1024));
+    }
+    fs::read(path).map_err(|error| error.to_string())
+}
+
+fn read_text_limited(path: &Path, limit: u64) -> Result<String, String> {
+    String::from_utf8(read_limited(path, limit)?).map_err(|_| "File is not valid UTF-8 text".to_string())
+}
+
 fn backup_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
     name.push(".bak");
@@ -92,7 +137,13 @@ fn write_replacement(path: &Path, content: &[u8], label: &str) -> Result<(), Str
 /// previous contents are durably copied to a sibling `.bak` recovery file.
 #[tauri::command]
 pub fn save_file(path: String, content: String) -> Result<(), String> {
-    let path = Path::new(&path);
+    let path = combo_path(&path)?;
+    if content.len() as u64 > MAX_COMBO_BYTES {
+        return Err("Combo is too large to save".into());
+    }
+    if path.is_dir() {
+        return Err("Path is a directory".into());
+    }
     if path.exists() {
         let previous = fs::read(path).map_err(|error| error.to_string())?;
         write_replacement(&backup_path(path), &previous, "backup")?;
@@ -103,18 +154,18 @@ pub fn save_file(path: String, content: String) -> Result<(), String> {
 /// Reads a file's raw text (used for loading combo JSON files).
 #[tauri::command]
 pub fn read_file(path: String) -> Result<String, String> {
-    std::fs::read_to_string(&path).map_err(|e| e.to_string())
+    read_text_limited(combo_path(&path)?, MAX_COMBO_BYTES)
 }
 
 #[tauri::command]
 pub fn read_backup_file(path: String) -> Result<String, String> {
-    fs::read_to_string(backup_path(Path::new(&path))).map_err(|error| error.to_string())
+    read_text_limited(&backup_path(combo_path(&path)?), MAX_COMBO_BYTES)
 }
 
 #[tauri::command]
 pub fn restore_backup_file(path: String) -> Result<(), String> {
-    let path = Path::new(&path);
-    let content = fs::read(backup_path(path)).map_err(|error| error.to_string())?;
+    let path = combo_path(&path)?;
+    let content = read_limited(&backup_path(path), MAX_COMBO_BYTES)?;
     write_replacement(path, &content, "restore")
 }
 
@@ -123,7 +174,8 @@ pub fn restore_backup_file(path: String) -> Result<(), String> {
 /// stripped. Other encodings fail with a clear error.
 #[tauri::command]
 pub fn read_jitbit_file(path: String) -> Result<String, String> {
-    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let path = checked_path(&path, &["mcr", "txt"], "Jitbit macro")?;
+    let bytes = read_limited(path, MAX_JITBIT_BYTES)?;
     decode_text(&bytes).ok_or_else(|| "File is not valid UTF-8 or UTF-16 text".to_string())
 }
 
@@ -156,6 +208,9 @@ fn decode_text(bytes: &[u8]) -> Option<String> {
 #[tauri::command]
 pub fn list_combo_files(path: String) -> Result<Vec<ComboFileEntry>, String> {
     let dir = std::path::Path::new(&path);
+    if !dir.is_absolute() {
+        return Err("Directory path must be absolute".into());
+    }
     if !dir.is_dir() {
         return Err("Directory does not exist".into());
     }
@@ -225,6 +280,39 @@ mod tests {
         restore_backup_file(path.clone()).unwrap();
         assert_eq!(read_file(path.clone()).unwrap(), "good");
         assert_eq!(read_backup_file(path).unwrap(), "good");
+    }
+
+    #[test]
+    fn rejects_relative_paths_and_unexpected_extensions() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("game.exe");
+        fs::write(&exe, "binary").unwrap();
+        let exe = exe.to_string_lossy().into_owned();
+        assert!(read_file(exe.clone()).unwrap_err().contains(".json"));
+        assert!(save_file(exe.clone(), "{}".into()).is_err());
+        assert_eq!(fs::read_to_string(&exe).unwrap(), "binary", "a rejected save must not touch the file");
+        assert!(read_jitbit_file(exe).is_err());
+        assert!(read_file("combo.json".into()).unwrap_err().contains("absolute"));
+        assert!(list_combo_files(".".into()).is_err());
+        let upper = dir.path().join("COMBO.JSON").to_string_lossy().into_owned();
+        save_file(upper.clone(), "{}".into()).unwrap();
+        assert_eq!(read_file(upper).unwrap(), "{}");
+        let txt = dir.path().join("macro.txt").to_string_lossy().into_owned();
+        fs::write(&txt, "DELAY : 5").unwrap();
+        assert_eq!(read_jitbit_file(txt).unwrap(), "DELAY : 5");
+    }
+
+    #[test]
+    fn oversized_files_are_rejected_before_reading() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("huge.json");
+        let file = File::create(&path).unwrap();
+        file.set_len(MAX_COMBO_BYTES + 1).unwrap();
+        let path = path.to_string_lossy().into_owned();
+        assert!(read_file(path.clone()).unwrap_err().contains("too large"));
+        let content = "x".repeat(MAX_COMBO_BYTES as usize + 1);
+        let other = dir.path().join("other.json").to_string_lossy().into_owned();
+        assert!(save_file(other, content).is_err());
     }
 
     #[test]

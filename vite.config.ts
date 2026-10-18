@@ -15,6 +15,21 @@ export default defineConfig(async () => ({
     },
   },
 
+  // Split stable third-party code out of the app chunk so no single chunk
+  // trips the 500 kB warning and app-only rebuilds keep vendor hashes.
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id: string) {
+          if (!id.includes("node_modules")) return undefined;
+          if (/[\/]node_modules[\/](react|react-dom|scheduler)[\/]/.test(id)) return "react";
+          if (id.includes("@base-ui")) return "base-ui";
+          return "vendor";
+        },
+      },
+    },
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

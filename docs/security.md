@@ -22,7 +22,9 @@ When adding a resource:
 
 ## Tauri capabilities
 
-`src-tauri/capabilities/default.json` scopes permissions to the main window. Current needs are native dialogs, global-shortcut lifecycle, and the window operations used by the title bar/compact mode. The unused opener plugin and permission were removed.
+`src-tauri/capabilities/default.json` scopes permissions to the main window. Current needs are native dialogs and the window operations used by the title bar/compact mode. Global shortcuts are registered only by Rust (`set_hotkeys`), so the WebView holds no `global-shortcut:*` permission. The unused opener plugin and permission were removed.
+
+Production builds suppress WebView reload (F5/Ctrl+R), print, find, history, and devtools shortcuts and the page context menu outside text fields (`src/app/webview-guards.ts`), so an accidental reload cannot discard edits or runner state.
 
 New plugins require all of:
 
@@ -35,7 +37,7 @@ New plugins require all of:
 ## Files
 
 - Paths originate from native dialogs, configured combo directories, recent paths, or explicit hotkey profiles.
-- Custom Rust file commands accept the supplied path directly; they do not enforce a dialog-granted path allowlist or extension restriction. Main-window capability scoping is not filesystem path validation for these commands.
+- Custom Rust file commands reject relative paths and unexpected extensions: combo commands accept only `.json`, Jitbit import only `.mcr`/`.txt`, and directory listing only absolute directories. Reads are size-capped (4 MiB combos, 8 MiB Jitbit) before allocation, and oversized saves are refused. This is not a dialog-granted allowlist (any absolute `.json` path is still writable), but a compromised WebView can no longer read arbitrary binaries or configuration, or overwrite executables, through these commands.
 - Save is atomic and retains a previous sibling backup.
 - Recovery requires confirmation and uses the known primary/backup pair.
 - Jitbit import accepts text only and rejects unsupported mixed commands rather than silently executing them.
@@ -49,11 +51,11 @@ Runner channels own atomic running flags and joinable threads. `KeyReleaseGuard`
 
 Recording polls keyboard state but intentionally ignores modifier keys. Recorded input remains in memory until converted into editable steps; the app does not transmit it.
 
-The emergency shortcut is dispatched through the WebView before it invokes stop commands; it is not an independent native watchdog. Recorder lifecycle cancellation and session-filtered runner events are covered by regression tests; physical Windows behavior still requires the [manual QA matrix](manual-qa.md).
+The emergency shortcut stops both channels natively in the global-shortcut handler before the WebView is notified, so it works even when the UI is stalled. Recording cancellation still goes through the WebView. A single-instance guard prevents a second copy from registering competing shortcuts or injecting duplicate input. Recorder lifecycle cancellation and session-filtered runner events are covered by regression tests; physical Windows behavior still requires the [manual QA matrix](manual-qa.md).
 
 ## Elevation
 
-Windows UIPI prevents a normal-integrity recorder from injecting into an elevated game. The supported response is to run the recorder at the same integrity level—not to bypass UIPI. Elevation increases impact, so keep file/plugin capabilities narrow.
+Windows UIPI prevents a normal-integrity recorder from injecting into an elevated game. The supported response is to run the recorder at the same integrity level—not to bypass UIPI. `check_input_access` only reads token elevation (`PROCESS_QUERY_LIMITED_INFORMATION` + `TOKEN_QUERY`) to warn about the mismatch; it never changes privileges. Elevation increases impact, so keep file/plugin capabilities narrow.
 
 ## Dependency and release review
 

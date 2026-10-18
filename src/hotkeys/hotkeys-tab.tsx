@@ -23,6 +23,14 @@ import type { HotkeyRegistrationStatus } from "@/hotkeys/use-global-hotkeys"
 import { Alert, AlertDescription, AlertTitle } from "@/shared/components/ui/alert"
 import { Badge } from "@/shared/components/ui/badge"
 
+const MODE_LABELS: Record<HotkeyMode, string> = {
+  toggle: "Toggle",
+  hold: "Hold",
+  start: "Start only",
+  stop: "Stop only",
+  cycle: "Cycle combos",
+}
+
 type HotkeysTabProps = {
   hotkeys: HotkeyBinding[]
   emergencyHotkey: string
@@ -190,8 +198,8 @@ export function HotkeysTab({
                   value={binding.mode ?? "toggle"}
                   onValueChange={(mode) => mode && onUpdateMode(binding.id, mode as HotkeyMode)}
                 >
-                  <SelectTrigger size="sm" className="h-8 w-full border-border bg-background text-[13px]">
-                    <SelectValue />
+                  <SelectTrigger size="sm" className="h-8 w-full border-border bg-background text-[13px]" aria-label="Run mode">
+                    <SelectValue>{(value: HotkeyMode) => MODE_LABELS[value] ?? value}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="toggle">Toggle</SelectItem>
@@ -310,7 +318,7 @@ export function HotkeysTab({
                       onValueChange={(path) => path && onUpdatePath(binding.id, path)}
                     >
                       <SelectTrigger className="h-8 flex-1 min-w-0 border-border bg-background text-[13px]">
-                        <SelectValue placeholder="Select a combo..." />
+                        <SelectValue>{(value: string) => value ? value.split(/[\\/]/).pop() : <span className="text-muted-foreground">Select a combo...</span>}</SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         {comboFiles.map((file) => (

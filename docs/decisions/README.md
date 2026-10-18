@@ -8,3 +8,4 @@ ADRs preserve the reason behind consequential choices. They are append-only hist
 - [0004 — Combo file format v4](0004-combo-format-v4.md)
 
 - [0005 - Profile execution and channel key ownership](0005-profile-execution-and-key-ownership.md)
+- [0006 - Pause on focus loss](0006-pause-on-focus-loss.md)

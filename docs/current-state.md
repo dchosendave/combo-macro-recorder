@@ -1,6 +1,6 @@
 # Current project state
 
-Last updated: 2026-09-27.
+Last updated: 2026-10-19.
 
 Use this file to resume work in a new conversation. Read the linked owner documents only when the next task touches them; the detailed historical handoff is in [implementation-summary-2026-09-27.md](implementation-summary-2026-09-27.md).
 
@@ -21,6 +21,14 @@ Validate the completed functional and compact-UI work on Windows, fix any reprod
 - Hotkeys use one flat, divided list with sequential row numbers and always-visible labeled fields instead of selection-dependent cards.
 - Package and Rust metadata identify Lowie Dave Dichoson and the repository now carries an MIT license.
 - Application version remains `1.0.12`; no release was published as part of the implementation session.
+
+## 2026-10-19 enhancement pass (branch `feat/motion-dynamics`, uncommitted)
+
+- Pause & resume focus guard ([ADR 0006](decisions/0006-pause-on-focus-loss.md)), `macro-paused` event, `RunnerStatus.paused`.
+- Native emergency stop, single-instance plugin, `check_input_access` UIPI warning.
+- File-command path/extension/size hardening, recorder event cap, pruned `global-shortcut` permissions, production WebView guards.
+- Run-blocker tooltip (incl. Q/W/E/R overlap), readable Select labels, `.json` Save As normalization, vendor chunk split.
+- Verified: `npm test` (all pass), `cargo test --workspace --locked` (84 pass, 1 ignored), `npm run build`, `tauri build --no-bundle`, single-instance smoke test. Manual QA items were added for the new behavior and are unchecked.
 
 ## Recorded verification
 

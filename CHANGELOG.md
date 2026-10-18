@@ -13,9 +13,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Pause & resume focus guard: runs wait for the game window before sending any key, pause instantly (releasing held keys and right-click) when another window comes to the front, and resume when the game returns. Choose Stop or Pause & resume in Settings → Automation.
+- Administrator mismatch warning: Settings and Run warn when the selected game runs elevated and this app does not, since Windows silently blocks the keys.
+- The disabled Run button explains why nothing can run, including Q/W/E/R keys shared by Potions and Skills.
+- Launching the app again focuses the existing window instead of starting a competing second instance.
 - First-run tutorial: the startup dialog now shows a 4-step "How it works" summary and appears only until dismissed (once), while the Skills tab (no combo file open) and Hotkeys tab (only the default binding) show contextual hints pointing at the next step.
 
 ### Fixed
+
+- Emergency stop now halts playback natively, even while the editor is busy or unresponsive.
+- Select menus show readable labels (for example "Top-right", "Start only", and combo file names) instead of raw values or full paths.
+- Save As adds a missing `.json` extension.
+- Remove the bundle-size warning by splitting vendor code into separate chunks.
+
+### Security
+
+- File commands accept only absolute paths with the expected extension (`.json` combos, `.mcr`/`.txt` Jitbit macros) and cap file size; recordings cap their event count.
+- Remove unused WebView `global-shortcut` permissions; shortcuts are registered by Rust only.
+- Disable WebView reload, print, find, devtools shortcuts, and the browser context menu in production builds.
 
 - Report Potion and Skill cycles separately in compact mode instead of combining two independent counters.
 - Load all tabs with the desktop app so the first tab switch no longer flashes a loading state.

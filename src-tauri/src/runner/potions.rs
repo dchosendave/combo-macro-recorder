@@ -7,7 +7,7 @@ use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Runtime};
 
 use super::injector::{KeyInjector, KeyReleaseGuard};
-use super::timing::{set_high_priority, sleep_precise};
+use super::timing::{set_high_priority, sleep_precise_while, wait_while_paused};
 use super::AppState;
 
 #[derive(Deserialize, Clone)]
@@ -70,10 +70,26 @@ pub(crate) fn enabled_potion_keys(keys: &Keys) -> Vec<char> {
 ///
 /// All presses go through a [`KeyReleaseGuard`], whose `Drop` releases the full
 /// sequence on normal return, Repeat-N completion, cancellation, or panic.
+#[cfg(test)]
 fn run_potions<R: Runtime>(
     config: PotionConfig,
     app: AppHandle<R>,
     running: Arc<AtomicBool>,
+    session_id: u64,
+    injector: &mut dyn KeyInjector,
+) -> Result<(), String> {
+    run_potions_gated(config, app, running, &AtomicBool::new(false), session_id, injector)
+}
+
+/// [`run_potions`] honoring a pause flag (focus lost in pause mode). While
+/// paused no key is pressed: an in-progress hold is cut short and released,
+/// the interrupted cycle is not counted, and the loop resumes with a fresh
+/// cycle once the flag clears.
+fn run_potions_gated<R: Runtime>(
+    config: PotionConfig,
+    app: AppHandle<R>,
+    running: Arc<AtomicBool>,
+    paused: &AtomicBool,
     session_id: u64,
     injector: &mut dyn KeyInjector,
 ) -> Result<(), String> {
@@ -92,14 +108,28 @@ fn run_potions<R: Runtime>(
     );
 
     let mut cycle: u64 = 0;
+    let mut dirty = false;
+    let active = || running.load(Ordering::SeqCst) && !paused.load(Ordering::SeqCst);
 
-    while running.load(Ordering::SeqCst) {
+    'run: while running.load(Ordering::SeqCst) {
+        if paused.load(Ordering::SeqCst) {
+            if dirty {
+                guard.release_all()?;
+                dirty = false;
+            }
+            wait_while_paused(&running, paused);
+            continue;
+        }
         for ch in &sequence {
             if !running.load(Ordering::SeqCst) {
-                break;
+                break 'run;
+            }
+            if paused.load(Ordering::SeqCst) {
+                continue 'run;
             }
             guard.press(Key::Unicode(*ch))?;
-            sleep_precise(config.delay_ms, &running);
+            dirty = true;
+            sleep_precise_while(config.delay_ms, active);
             guard.release(Key::Unicode(*ch))?;
         }
         if !running.load(Ordering::SeqCst) { break; }
@@ -137,11 +167,12 @@ pub(crate) fn spawn_potions<R: Runtime>(
     if let Some(error) = injector.error() { return Err(error); }
     let running = state.potions.running.clone();
     running.store(true, Ordering::SeqCst);
+    let paused = state.paused.clone();
 
     let session_id = state.active_session.load(Ordering::SeqCst);
     let app = app.clone();
     let handle = thread::spawn(move || super::run_worker(&app, &running, session_id, "potions", &mut *injector,
-        |injector| run_potions(config, app.clone(), running.clone(), session_id, injector)));
+        |injector| run_potions_gated(config, app.clone(), running.clone(), &paused, session_id, injector)));
 
     *state.potions.handle.lock() = Some(handle);
     Ok(())

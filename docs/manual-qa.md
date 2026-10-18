@@ -66,6 +66,9 @@ Use this checklist before a release or after changes to Windows integration, lay
 - [ ] Repeat N stops at the requested count.
 - [ ] Header stop outcomes correctly distinguish manual, emergency, Repeat complete, focus lost, profile switch, and start failure.
 - [ ] Emergency stop stops both channels and recording.
+- [ ] Emergency stop still stops playback while the editor window is busy (e.g. a native file dialog is open).
+- [ ] Launching the app a second time focuses the first window; no second instance or duplicate hotkeys appear.
+- [ ] The disabled Run button's tooltip names the reason (no channel, no potion key, invalid delay, shared Q/W/E/R key).
 
 ## Compact mode and visualization
 
@@ -84,6 +87,9 @@ Use this checklist before a release or after changes to Windows integration, lay
 - [ ] When the game is elevated, behavior is correct after elevating the recorder too.
 - [ ] Hold-right-click releases on manual stop, Repeat-N, focus auto-stop, and normal app exit.
 - [ ] Auto-stop waits until the game has first been focused, ignores a transient loss, and stops after sustained loss.
+- [ ] Pause & resume: pressing Run in the editor sends nothing until the game is focused; Alt+Tab away pauses within ~0.1 s with no stuck keys or right-click; returning resumes; header/compact bar show Waiting for game and elapsed time freezes.
+- [ ] Pause & resume with a long skill delay or potion hold: switching away cuts the hold short and the cycle restarts cleanly on return.
+- [ ] With the game elevated and the app not, Settings shows the administrator warning and Run shows a warning toast; running both elevated clears it.
 
 ## Packaged security/build
 
@@ -91,3 +97,5 @@ Use this checklist before a release or after changes to Windows integration, lay
 - [ ] Packaged app starts with the configured CSP and no console CSP violations during normal workflows.
 - [ ] Dialog, global-shortcut, and window operations work with the declared capabilities.
 - [ ] No workflow attempts external network access.
+- [ ] F5, Ctrl+R, Ctrl+P, Ctrl+F, and right-click outside text fields do nothing in the packaged app; right-click in inputs still offers copy/paste.
+- [ ] Opening a non-`.json` file through a crafted recent path or profile reports an error instead of reading it.

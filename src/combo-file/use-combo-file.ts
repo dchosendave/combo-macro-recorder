@@ -9,6 +9,11 @@ import type { CurrentCombo } from "@/shared/types"
 const EMPTY_BASELINE = exportComboToString({ potions: defaultPotionConfig(), skills: defaultSkillConfig() })
 const LAST_PATH_KEY = "combo-macro-last-path"
 
+/** The native file commands only accept `.json` combos; append it when the save dialog returned a bare name. */
+export function withJsonExtension(path: string): string {
+  return /\.json$/i.test(path) ? path : `${path}.json`
+}
+
 type UseComboFileArgs = {
   getCombo: () => CurrentCombo
   applyCombo: (combo: CurrentCombo) => void
@@ -140,7 +145,7 @@ export function useComboFile({ getCombo, applyCombo, onSave, onOpened, onOpenFai
         filters: [{ name: "JSON", extensions: ["json"] }],
       })
       if (!path) return
-      await saveToPath(path)
+      await saveToPath(withJsonExtension(path))
       toast.success("Saved")
     } catch (e) {
       toast.error(`Save failed: ${e}`)
@@ -157,7 +162,7 @@ export function useComboFile({ getCombo, applyCombo, onSave, onOpened, onOpenFai
         filters: [{ name: "JSON", extensions: ["json"] }],
       })
       if (!path) return
-      await saveToPath(path)
+      await saveToPath(withJsonExtension(path))
       toast.success("Saved")
     } catch (e) {
       toast.error(`Save failed: ${e}`)

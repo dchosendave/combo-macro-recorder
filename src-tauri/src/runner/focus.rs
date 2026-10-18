@@ -7,16 +7,23 @@ use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use super::processes::{process_name_matches, running_processes};
-use super::{stop_all_locked, AppState};
+use super::{reset_locked, AppState};
 
 fn stop_if_current(state: &AppState, gen: u64) -> Option<u64> {
     let _guard = state.switch_lock.lock();
     if state.monitor_gen.load(Ordering::SeqCst) != gen { return None; }
     let session = state.active_session.load(Ordering::SeqCst);
-    stop_all_locked(&state.potions, &state.skills);
-    state.active_session.store(0, Ordering::SeqCst);
-    state.monitor_gen.fetch_add(1, Ordering::SeqCst);
+    reset_locked(state);
     Some(session)
+}
+
+/// Flips the shared pause flag only while this monitor's run is current, so a
+/// stale monitor can never pause (and thereby freeze) a newer run.
+fn set_paused_if_current(state: &AppState, gen: u64, paused: bool) -> Option<u64> {
+    let _guard = state.switch_lock.lock();
+    if state.monitor_gen.load(Ordering::SeqCst) != gen { return None; }
+    if state.paused.swap(paused, Ordering::SeqCst) == paused { return None; }
+    Some(state.active_session.load(Ordering::SeqCst))
 }
 
 /// How often the focus monitor samples the foreground window. Foreground
@@ -26,6 +33,9 @@ const POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// A foreground loss must persist this long before the combo is stopped.
 /// Absorbs transient steals (dialogs, notifications) without killing a run.
 const GRACE_PERIOD: Duration = Duration::from_millis(750);
+/// Pause mode reacts faster: pausing is free (the run resumes by itself), so
+/// there is no reason to keep typing into the wrong window for a grace period.
+const PAUSE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Abstraction over foreground-window/process queries so the monitor's
 /// decision logic is unit-testable without real OS calls. Production uses
@@ -46,6 +56,21 @@ pub(crate) trait ForegroundProvider: Send + Sync {
 pub struct AutoStopConfig {
     pub enabled: bool,
     pub game_process: String,
+    /// What happens when the game loses focus. Absent (older frontends) means
+    /// the original stop behavior.
+    #[serde(default)]
+    pub on_focus_loss: FocusLossAction,
+}
+
+/// `stop` ends the run after a grace period; `pause` releases all input,
+/// waits for the game to come back to the front, and resumes automatically.
+/// Pause-mode runs also start paused until the game is first focused.
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum FocusLossAction {
+    #[default]
+    Stop,
+    Pause,
 }
 
 impl AutoStopConfig {
@@ -72,6 +97,15 @@ impl Default for MonitorTiming {
     }
 }
 
+impl MonitorTiming {
+    fn for_action(action: FocusLossAction) -> Self {
+        match action {
+            FocusLossAction::Stop => Self::default(),
+            FocusLossAction::Pause => Self { poll_interval: PAUSE_POLL_INTERVAL, grace: Duration::ZERO },
+        }
+    }
+}
+
 /// Spawns the focus monitor for a freshly started combo. The monitor is
 /// self-terminating: it exits when the channels stop or when a newer combo
 /// invalidates it via `monitor_gen`, so no handle needs to be stored.
@@ -87,7 +121,8 @@ pub(crate) fn spawn_focus_monitor<R: Runtime>(
     #[cfg(not(target_os = "windows"))]
     let provider: Arc<dyn ForegroundProvider> = Arc::new(NoopForegroundProvider);
 
-    let _handle = spawn_focus_monitor_with(MonitorTiming::default(), provider, gen, app);
+    let action = config.on_focus_loss;
+    let _handle = spawn_focus_monitor_with(MonitorTiming::for_action(action), action, provider, gen, app);
 }
 
 /// Testable core of the monitor. Polls the provider; once the game has been
@@ -95,8 +130,14 @@ pub(crate) fn spawn_focus_monitor<R: Runtime>(
 /// period stops both channels and emits `macro-auto-stopped {reason:
 /// "focus-lost"}`. Exits without acting if the channels are already stopped or
 /// if `gen` no longer matches `state.monitor_gen` (a newer combo started).
+///
+/// In pause mode the monitor instead toggles the shared pause flag: any other
+/// foreground process pauses the run, the game returning resumes it, and each
+/// transition emits `macro-paused {sessionId, paused}`. The run starts paused
+/// (see `start_combo_inner`), so the first game sighting is also a resume.
 pub(crate) fn spawn_focus_monitor_with<R: Runtime>(
     timing: MonitorTiming,
+    action: FocusLossAction,
     provider: Arc<dyn ForegroundProvider>,
     gen: u64,
     app: &AppHandle<R>,
@@ -115,6 +156,21 @@ pub(crate) fn spawn_focus_monitor_with<R: Runtime>(
             }
             if state.monitor_gen.load(Ordering::SeqCst) != gen {
                 return; // a newer combo superseded this monitor
+            }
+
+            if action == FocusLossAction::Pause {
+                // No foreground window (desktop) keeps the current state.
+                let focused = provider.foreground_pid().map(|pid| provider.is_game_process(pid));
+                if let Some(focused) = focused {
+                    if let Some(session_id) = set_paused_if_current(&state, gen, !focused) {
+                        let _ = app.emit(
+                            "macro-paused",
+                            serde_json::json!({ "sessionId": session_id, "paused": !focused }),
+                        );
+                    }
+                }
+                thread::sleep(timing.poll_interval);
+                continue;
             }
 
             match provider.foreground_pid() {
@@ -147,13 +203,21 @@ pub(crate) fn spawn_focus_monitor_with<R: Runtime>(
 #[cfg(target_os = "windows")]
 pub(crate) struct WinForegroundProvider {
     game_process: String,
+    /// Last classified foreground PID. The foreground rarely changes between
+    /// polls, so this skips a full process snapshot on almost every sample.
+    /// Entries expire so a recycled PID cannot be misclassified for long.
+    cache: parking_lot::Mutex<Option<(u32, bool, Instant)>>,
 }
+
+#[cfg(target_os = "windows")]
+const PID_CACHE_TTL: Duration = Duration::from_secs(5);
 
 #[cfg(target_os = "windows")]
 impl WinForegroundProvider {
     pub(crate) fn new(game_process: String) -> Self {
         Self {
             game_process: game_process.trim().to_lowercase(),
+            cache: parking_lot::Mutex::new(None),
         }
     }
 }
@@ -175,11 +239,19 @@ impl ForegroundProvider for WinForegroundProvider {
     }
 
     fn is_game_process(&self, pid: u32) -> bool {
-        running_processes()
+        let mut cache = self.cache.lock();
+        if let Some((cached_pid, is_game, at)) = *cache {
+            if cached_pid == pid && at.elapsed() < PID_CACHE_TTL {
+                return is_game;
+            }
+        }
+        let is_game = running_processes()
             .into_iter()
             .find(|p| p.pid == pid)
             .map(|p| process_name_matches(&self.game_process, &p.name))
-            .unwrap_or(false)
+            .unwrap_or(false);
+        *cache = Some((pid, is_game, Instant::now()));
+        is_game
     }
 }
 
@@ -242,9 +314,37 @@ mod tests {
     struct MockProvider {
         foreground: Mutex<Option<u32>>,
         game_pids: Mutex<HashSet<u32>>,
+        /// Monitor samples classified as game / not game. Tests wait on these
+        /// instead of sleeping, so a loaded CI machine cannot skip a sample.
+        game_samples: std::sync::atomic::AtomicUsize,
+        away_samples: std::sync::atomic::AtomicUsize,
+    }
+
+    fn wait_for_count(counter: &std::sync::atomic::AtomicUsize, above: usize) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while counter.load(Ordering::SeqCst) <= above {
+            assert!(Instant::now() < deadline, "monitor never sampled the expected foreground");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     impl MockProvider {
+        /// Blocks until the monitor has seen the game in front.
+        fn wait_game_seen(&self) {
+            wait_for_count(&self.game_samples, self.game_samples.load(Ordering::SeqCst));
+        }
+
+        /// Switches away until the monitor notices, then returns to the game
+        /// and waits until that is noticed too.
+        fn blink_away(&self) {
+            let away = self.away_samples.load(Ordering::SeqCst);
+            self.set_foreground(Some(1));
+            wait_for_count(&self.away_samples, away);
+            let game = self.game_samples.load(Ordering::SeqCst);
+            self.set_foreground(Some(42));
+            wait_for_count(&self.game_samples, game);
+        }
+
         fn set_foreground(&self, pid: Option<u32>) {
             *self.foreground.lock() = pid;
         }
@@ -260,7 +360,10 @@ mod tests {
         }
 
         fn is_game_process(&self, pid: u32) -> bool {
-            self.game_pids.lock().contains(&pid)
+            let is_game = self.game_pids.lock().contains(&pid);
+            let counter = if is_game { &self.game_samples } else { &self.away_samples };
+            counter.fetch_add(1, Ordering::SeqCst);
+            is_game
         }
     }
 
@@ -323,7 +426,7 @@ mod tests {
         provider.set_game([42]);
         provider.set_foreground(Some(1)); // something else in front, game never seen
         let gen = state.monitor_gen.load(Ordering::SeqCst);
-        let _monitor = spawn_focus_monitor_with(fast_timing(), provider, gen, &handle);
+        let _monitor = spawn_focus_monitor_with(fast_timing(), FocusLossAction::Stop, provider, gen, &handle);
 
         std::thread::sleep(Duration::from_millis(200)); // ≫ grace
         assert!(
@@ -354,9 +457,9 @@ mod tests {
         provider.set_game([42]);
         provider.set_foreground(Some(42)); // in the game
         let gen = state.monitor_gen.load(Ordering::SeqCst);
-        let _monitor = spawn_focus_monitor_with(fast_timing(), provider.clone(), gen, &handle);
+        let _monitor = spawn_focus_monitor_with(fast_timing(), FocusLossAction::Stop, provider.clone(), gen, &handle);
 
-        std::thread::sleep(Duration::from_millis(100)); // let the game be seen
+        provider.wait_game_seen();
         provider.set_foreground(Some(1)); // alt-tab away
 
         wait_stopped(&state);
@@ -390,16 +493,13 @@ mod tests {
         provider.set_game([42]);
         provider.set_foreground(Some(42));
         let gen = state.monitor_gen.load(Ordering::SeqCst);
-        let _monitor = spawn_focus_monitor_with(fast_timing(), provider.clone(), gen, &handle);
+        let _monitor = spawn_focus_monitor_with(fast_timing(), FocusLossAction::Stop, provider.clone(), gen, &handle);
 
-        std::thread::sleep(Duration::from_millis(100)); // game seen
+        provider.wait_game_seen();
 
-        // Flicker: leave for 3 polls (< grace), come back, leave again briefly.
+        // Flicker: leave for one sample (< grace), come back, repeat.
         for _ in 0..3 {
-            provider.set_foreground(Some(1));
-            std::thread::sleep(Duration::from_millis(5));
-            provider.set_foreground(Some(42));
-            std::thread::sleep(Duration::from_millis(5));
+            provider.blink_away();
         }
         std::thread::sleep(Duration::from_millis(100));
         assert!(running(&state), "transient steals must not stop the combo");
@@ -421,21 +521,26 @@ mod tests {
         provider.set_game([42]);
         provider.set_foreground(Some(42));
         let gen = state.monitor_gen.load(Ordering::SeqCst);
-        let _monitor = spawn_focus_monitor_with(fast_timing(), provider.clone(), gen, &handle);
+        // A wide grace keeps each absence clearly below it even when the test
+        // thread is descheduled on a busy machine.
+        let timing = MonitorTiming { poll_interval: Duration::from_millis(5), grace: Duration::from_millis(400) };
+        let _monitor = spawn_focus_monitor_with(timing, FocusLossAction::Stop, provider.clone(), gen, &handle);
 
-        std::thread::sleep(Duration::from_millis(100)); // game seen
+        provider.wait_game_seen();
 
-        // Leave for ~2 sub-grace absences separated by a return. If the grace
+        // Leave for 2 sub-grace absences separated by a return. If the grace
         // timer accumulated instead of resetting on each return, the total
         // away time would exceed grace and the combo would stop.
-        provider.set_foreground(Some(1));
-        std::thread::sleep(Duration::from_millis(30));
-        provider.set_foreground(Some(42));
-        std::thread::sleep(Duration::from_millis(40));
-        provider.set_foreground(Some(1));
-        std::thread::sleep(Duration::from_millis(30));
-        provider.set_foreground(Some(42));
-        std::thread::sleep(Duration::from_millis(100)); // ≫ grace total
+        for _ in 0..2 {
+            let away = provider.away_samples.load(Ordering::SeqCst);
+            provider.set_foreground(Some(1));
+            wait_for_count(&provider.away_samples, away);
+            std::thread::sleep(Duration::from_millis(250));
+            let game = provider.game_samples.load(Ordering::SeqCst);
+            provider.set_foreground(Some(42));
+            wait_for_count(&provider.game_samples, game);
+        }
+        std::thread::sleep(Duration::from_millis(100));
 
         assert!(
             running(&state),
@@ -459,7 +564,7 @@ mod tests {
         provider.set_game([42]);
         provider.set_foreground(Some(1)); // non-game — but must not matter
         let gen = state.monitor_gen.load(Ordering::SeqCst);
-        let monitor = spawn_focus_monitor_with(fast_timing(), provider, gen, &handle);
+        let monitor = spawn_focus_monitor_with(fast_timing(), FocusLossAction::Stop, provider, gen, &handle);
 
         stop_all_inner(&state);
         // A monitor guarding a stopped combo must exit on its own, promptly.
@@ -482,8 +587,8 @@ mod tests {
         provider.set_game([42]);
         provider.set_foreground(Some(42));
         let gen = state.monitor_gen.load(Ordering::SeqCst);
-        let _old_monitor = spawn_focus_monitor_with(fast_timing(), provider.clone(), gen, &handle);
-        std::thread::sleep(Duration::from_millis(100)); // game seen
+        let _old_monitor = spawn_focus_monitor_with(fast_timing(), FocusLossAction::Stop, provider.clone(), gen, &handle);
+        provider.wait_game_seen();
 
         // A new combo starts → gen bumps → the old monitor is invalidated.
         state.monitor_gen.fetch_add(1, Ordering::SeqCst);
@@ -509,8 +614,8 @@ mod tests {
         provider.set_game([42]);
         provider.set_foreground(Some(42));
         let gen = state.monitor_gen.load(Ordering::SeqCst);
-        let _monitor = spawn_focus_monitor_with(fast_timing(), provider.clone(), gen, &handle);
-        std::thread::sleep(Duration::from_millis(100)); // game seen
+        let _monitor = spawn_focus_monitor_with(fast_timing(), FocusLossAction::Stop, provider.clone(), gen, &handle);
+        provider.wait_game_seen();
 
         provider.set_foreground(None); // desktop showing (Win+D)
         std::thread::sleep(Duration::from_millis(200));
@@ -520,5 +625,101 @@ mod tests {
             "no foreground window must not count as focus loss"
         );
         stop_all_inner(&state);
+    }
+
+    fn pause_config() -> AutoStopConfig {
+        AutoStopConfig { enabled: true, game_process: "main.exe".into(), on_focus_loss: FocusLossAction::Pause }
+    }
+
+    #[test]
+    fn auto_stop_config_defaults_to_stop_for_older_frontends() {
+        let config: AutoStopConfig = serde_json::from_str(r#"{"enabled":true,"gameProcess":"main.exe"}"#).unwrap();
+        assert_eq!(config.on_focus_loss, FocusLossAction::Stop);
+        let config: AutoStopConfig =
+            serde_json::from_str(r#"{"enabled":true,"gameProcess":"main.exe","onFocusLoss":"pause"}"#).unwrap();
+        assert_eq!(config.on_focus_loss, FocusLossAction::Pause);
+    }
+
+    #[test]
+    fn pause_mode_waits_for_the_game_then_pauses_and_resumes_without_stopping() {
+        let mut state = AppState::default();
+        let (mock, log) = MockInjector::new_shared();
+        state.injector_factory = Arc::new(move || Box::new(MockInjector::with_log(mock.log())));
+
+        let app = build_app(state);
+        let handle = app.handle().clone();
+        let state = app.state::<AppState>();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let received = events.clone();
+        let _unlisten = handle.listen("macro-paused", move |event| {
+            received.lock().push(serde_json::from_str::<serde_json::Value>(event.payload()).unwrap()["paused"].as_bool().unwrap());
+        });
+
+        // The real monitor is spawned by start_combo_inner; its OS provider
+        // never sees "main.exe" focused in CI, so the run must stay paused.
+        let status = start_combo_inner(
+            Some(pause_config()),
+            Some(PotionConfig::for_test(true, false, false, false, 2, "loop", 1)),
+            None,
+            &handle,
+            &state,
+        ).unwrap();
+        assert!(status.paused, "pause-mode runs start paused until the game is focused");
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(running(&state));
+        assert!(log.lock().is_empty(), "nothing may be injected before the game is focused");
+
+        // Drive a scripted monitor for the same generation (invalidate the
+        // real one first so it cannot fight the script).
+        let gen = state.monitor_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let provider = Arc::new(MockProvider::default());
+        provider.set_game([42]);
+        provider.set_foreground(Some(42));
+        let _monitor = spawn_focus_monitor_with(fast_timing(), FocusLossAction::Pause, provider.clone(), gen, &handle);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while log.lock().is_empty() {
+            assert!(Instant::now() < deadline, "focusing the game must resume injection");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        provider.set_foreground(Some(1));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !state.paused.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "losing focus must pause");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(100)); // let the loop release and park
+        let paused_len = log.lock().len();
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(log.lock().len(), paused_len, "no input while paused");
+        assert!(running(&state), "pause mode never stops the run");
+
+        provider.set_foreground(Some(42));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while log.lock().len() == paused_len {
+            assert!(Instant::now() < deadline, "returning to the game must resume");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The monitor emits right after flipping the flag, so the channel can
+        // inject before the event lands; wait for it explicitly.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while events.lock().len() < 3 {
+            assert!(Instant::now() < deadline, "every transition must emit macro-paused");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        stop_all_inner(&state);
+        assert!(!state.paused.load(Ordering::SeqCst), "stop clears the pause flag");
+        assert_eq!(&events.lock()[..3], &[false, true, false]);
+    }
+
+    #[test]
+    fn stale_monitor_cannot_pause_a_newer_run() {
+        let state = AppState::default();
+        state.monitor_gen.store(3, Ordering::SeqCst);
+        assert_eq!(set_paused_if_current(&state, 2, true), None);
+        assert!(!state.paused.load(Ordering::SeqCst));
+        state.active_session.store(9, Ordering::SeqCst);
+        assert_eq!(set_paused_if_current(&state, 3, true), Some(9));
+        assert_eq!(set_paused_if_current(&state, 3, true), None, "no event without a transition");
     }
 }

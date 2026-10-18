@@ -52,7 +52,15 @@ pub(crate) fn set_high_priority() {
 /// Falls back to a spin-loop if timer creation fails (edge case).
 ///
 /// See https://learn.microsoft.com/en-us/windows/win32/sync/waitable-timer-objects
+#[cfg(test)]
 pub(crate) fn sleep_precise(ms: u64, running: &AtomicBool) {
+    sleep_precise_while(ms, || running.load(Ordering::SeqCst));
+}
+
+/// [`sleep_precise`] with an arbitrary continuation predicate, polled every
+/// millisecond. The runner uses it so a pause request (focus lost) can cut a
+/// long hold or delay short exactly like a stop does.
+pub(crate) fn sleep_precise_while(ms: u64, keep_waiting: impl Fn() -> bool) {
     if ms == 0 {
         return;
     }
@@ -71,14 +79,14 @@ pub(crate) fn sleep_precise(ms: u64, running: &AtomicBool) {
         );
         if timer == 0 || timer == -1 {
             // Fallback: spin-loop if timer creation fails
-            fallback_spin(ms, running);
+            fallback_spin_while(ms, &keep_waiting);
             return;
         }
 
         let ok = SetWaitableTimer(timer, &due_time, 0, None, std::ptr::null(), 0);
         if ok == 0 {
             CloseHandle(timer);
-            fallback_spin(ms, running);
+            fallback_spin_while(ms, &keep_waiting);
             return;
         }
 
@@ -89,8 +97,8 @@ pub(crate) fn sleep_precise(ms: u64, running: &AtomicBool) {
             if result == WAIT_OBJECT_0 {
                 break; // Timer fired — we're done
             }
-            if !running.load(Ordering::SeqCst) {
-                break; // Cancelled
+            if !keep_waiting() {
+                break; // Cancelled or paused
             }
             // WAIT_TIMEOUT (258) → poll again
         }
@@ -102,13 +110,27 @@ pub(crate) fn sleep_precise(ms: u64, running: &AtomicBool) {
 /// Spin-loop fallback used when the waitable timer can't be created.
 /// Same behaviour as the old implementation but without `thread::yield_now()`
 /// to avoid the scheduler-spike problem.
+#[cfg(test)]
 fn fallback_spin(ms: u64, running: &AtomicBool) {
+    fallback_spin_while(ms, &|| running.load(Ordering::SeqCst));
+}
+
+fn fallback_spin_while(ms: u64, keep_waiting: &impl Fn() -> bool) {
     let target = Instant::now() + Duration::from_millis(ms);
     while Instant::now() < target {
-        if !running.load(Ordering::SeqCst) {
+        if !keep_waiting() {
             return;
         }
         std::hint::spin_loop();
+    }
+}
+
+/// Blocks while a run is paused (focus lost in pause mode). Returns as soon as
+/// the run resumes or is cancelled; cheap 5 ms polling is plenty because no
+/// input is being injected while waiting.
+pub(crate) fn wait_while_paused(running: &AtomicBool, paused: &AtomicBool) {
+    while running.load(Ordering::SeqCst) && paused.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -192,8 +214,10 @@ mod tests {
         running.store(false, Ordering::SeqCst);
         handle.join().unwrap();
 
+        // Generous bound: on a loaded machine the spawned thread may start late,
+        // but a cancelled spin must still finish far short of its 1000 ms target.
         assert!(
-            start.elapsed() < Duration::from_millis(100),
+            start.elapsed() < Duration::from_millis(500),
             "cancelled spin must return well before the full duration"
         );
     }

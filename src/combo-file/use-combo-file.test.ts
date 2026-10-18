@@ -5,7 +5,7 @@ import { invokeMock, toastMock } from "@/test/tauri-utils"
 import { exportComboToString } from "@/combo-file/combo-io"
 import { defaultPotionConfig, defaultSkillConfig } from "@/shared/defaults"
 import type { CurrentCombo } from "@/shared/types"
-import { useComboFile } from "@/combo-file/use-combo-file"
+import { useComboFile, withJsonExtension } from "@/combo-file/use-combo-file"
 
 const LAST_PATH_KEY = "combo-macro-last-path"
 const AUTO_LOAD_KEY = "combo-macro-auto-load"
@@ -88,6 +88,18 @@ describe("useComboFile", () => {
     rerender()
     expect(hook.result.current.isDirty).toBe(false)
     expect(applyCombo).not.toHaveBeenCalled()
+  })
+
+  it("appends .json when the save dialog returns a bare file name", async () => {
+    const { hook, onSave } = setup()
+    saveMock.mockResolvedValue("C:\combos\boss")
+    await act(async () => {
+      await hook.result.current.saveFileAs()
+    })
+    expect(invokeMock).toHaveBeenCalledWith("save_file", expect.objectContaining({ path: "C:\combos\boss.json" }))
+    expect(onSave).toHaveBeenCalledWith("C:\combos\boss.json")
+    expect(withJsonExtension("C:\a.JSON")).toBe("C:\a.JSON")
+    expect(withJsonExtension("C:\a.txt")).toBe("C:\a.txt.json")
   })
 
   it("requestOpen while dirty defers the dialog until discard is confirmed or cancelled", () => {

@@ -1,3 +1,4 @@
+mod elevation;
 mod focus;
 mod injector;
 mod potions;
@@ -14,9 +15,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
 use focus::spawn_focus_monitor;
-pub use focus::AutoStopConfig;
+pub use focus::{AutoStopConfig, FocusLossAction};
 use injector::{EnigoInjector, KeyInjector};
 use potions::{spawn_potions, PotionConfig};
+pub(crate) use elevation::{input_access, InputAccess};
 pub(crate) use processes::{dedupe_for_picker, running_processes_with_details, ProcessInfo};
 use skills::{spawn_skills, SkillConfig};
 
@@ -95,6 +97,9 @@ pub struct AppState {
     pub(crate) monitor_gen: AtomicU64,
     /// Backend-issued identity of the current run. Zero means fully stopped.
     pub(crate) active_session: AtomicU64,
+    /// Shared by both channels of the current run. Set by the focus monitor
+    /// in pause mode; loops release held input and wait while it is true.
+    pub(crate) paused: Arc<AtomicBool>,
     session_gen: AtomicU64,
 }
 
@@ -107,6 +112,7 @@ impl Default for AppState {
             injector_factory: Arc::new(|| Box::new(EnigoInjector::new())),
             monitor_gen: AtomicU64::new(0),
             active_session: AtomicU64::new(0),
+            paused: Arc::new(AtomicBool::new(false)),
             session_gen: AtomicU64::new(0),
         }
     }
@@ -118,13 +124,18 @@ pub struct RunnerStatus {
     session_id: u64,
     potions_running: bool,
     skills_running: bool,
+    /// True while a pause-mode run waits for the game window to be focused.
+    paused: bool,
 }
 
 fn runner_status(state: &AppState) -> RunnerStatus {
+    let potions_running = state.potions.running.load(Ordering::SeqCst);
+    let skills_running = state.skills.running.load(Ordering::SeqCst);
     RunnerStatus {
         session_id: state.active_session.load(Ordering::SeqCst),
-        potions_running: state.potions.running.load(Ordering::SeqCst),
-        skills_running: state.skills.running.load(Ordering::SeqCst),
+        potions_running,
+        skills_running,
+        paused: (potions_running || skills_running) && state.paused.load(Ordering::SeqCst),
     }
 }
 
@@ -140,6 +151,14 @@ pub(crate) fn stop_channel(state: &ChannelState) {
 pub(crate) fn stop_all_locked(potions: &ChannelState, skills: &ChannelState) {
     stop_channel(potions);
     stop_channel(skills);
+}
+
+/// Stops everything and clears run identity. Callers must hold `switch_lock`.
+fn reset_locked(state: &AppState) {
+    stop_all_locked(&state.potions, &state.skills);
+    state.paused.store(false, Ordering::SeqCst);
+    state.active_session.store(0, Ordering::SeqCst);
+    state.monitor_gen.fetch_add(1, Ordering::SeqCst);
 }
 
 /// Atomically stops both channels and starts whichever channels are provided.
@@ -171,6 +190,13 @@ pub(crate) fn start_combo_inner<R: Runtime>(
     stop_channel(&state.potions);
     stop_channel(&state.skills);
 
+    // Pause mode starts paused: nothing is injected until the monitor has
+    // seen the game in front, so pressing Run inside this window (or starting
+    // from a hotkey while another app is focused) never types into it.
+    let auto_stop = auto_stop.filter(|c| c.active());
+    let wait_for_game = auto_stop.as_ref().is_some_and(|c| c.on_focus_loss == FocusLossAction::Pause);
+    state.paused.store(wait_for_game, Ordering::SeqCst);
+
     let has_channels = potions.is_some() || skills.is_some();
     if has_channels {
         let session_id = state.session_gen.fetch_add(1, Ordering::SeqCst) + 1;
@@ -181,6 +207,7 @@ pub(crate) fn start_combo_inner<R: Runtime>(
 
     if let Some(config) = potions {
         if let Err(error) = spawn_potions(config, app, state) {
+            state.paused.store(false, Ordering::SeqCst);
             state.active_session.store(0, Ordering::SeqCst);
             return Err(error);
         }
@@ -189,6 +216,7 @@ pub(crate) fn start_combo_inner<R: Runtime>(
         let session_id = state.active_session.load(Ordering::SeqCst);
         if let Err(error) = spawn_skills(config, app, state, session_id) {
             stop_all_locked(&state.potions, &state.skills);
+            state.paused.store(false, Ordering::SeqCst);
             state.active_session.store(0, Ordering::SeqCst);
             return Err(error);
         }
@@ -196,7 +224,7 @@ pub(crate) fn start_combo_inner<R: Runtime>(
 
     // Invalidate any monitor from a previous combo, then guard this one.
     let gen = state.monitor_gen.fetch_add(1, Ordering::SeqCst) + 1;
-    if let Some(config) = auto_stop.filter(|c| c.active()) {
+    if let Some(config) = auto_stop.filter(|_| has_channels) {
         spawn_focus_monitor(config, gen, app);
     }
     Ok(runner_status(state))
@@ -205,9 +233,7 @@ pub(crate) fn start_combo_inner<R: Runtime>(
 #[tauri::command]
 pub fn stop_all(state: State<'_, AppState>) -> RunnerStatus {
     let _guard = state.switch_lock.lock();
-    stop_all_locked(&state.potions, &state.skills);
-    state.active_session.store(0, Ordering::SeqCst);
-    state.monitor_gen.fetch_add(1, Ordering::SeqCst);
+    reset_locked(&state);
     runner_status(&state)
 }
 
@@ -220,9 +246,7 @@ pub fn get_runner_status(state: State<'_, AppState>) -> RunnerStatus {
 /// Testable core of `stop_all`.
 pub(crate) fn stop_all_inner(state: &AppState) {
     let _guard = state.switch_lock.lock();
-    stop_all_locked(&state.potions, &state.skills);
-    state.active_session.store(0, Ordering::SeqCst);
-    state.monitor_gen.fetch_add(1, Ordering::SeqCst);
+    reset_locked(state);
 }
 
 #[cfg(test)]

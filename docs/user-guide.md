@@ -86,11 +86,20 @@ Cycle mode skips unavailable files and warns. Hotkeys appear in one flat, divide
 
 Run validates the enabled channels and waits for backend confirmation. The window then enters a compact always-on-top bar, which reports potion and skill cycles separately because the channels run independently. Use its Expand Editor button to keep playback running while viewing the active List or Timeline step. Progress highlighting is visual-only and does not alter playback timing.
 
-Stop from the compact bar, the configured hotkey mode, the main header, or the optional emergency-stop shortcut. Emergency stop is intentionally unset until configured in Settings.
+Stop from the compact bar, the configured hotkey mode, the main header, or the optional emergency-stop shortcut. Emergency stop is intentionally unset until configured in Settings. Once set, it stops playback natively even if the editor window is busy or unresponsive.
+
+When nothing can run, hover the disabled Run button to see why (for example, no channel enabled, no potion key selected, an invalid delay, or a Q/W/E/R key used by both Potions and Skills).
 
 After stopping, the header identifies the last outcome: manual, emergency, Repeat complete, focus lost, profile switched, start failed, or injection failed.
 
-Auto-stop can watch a selected game process. After that game has been focused once, another foreground process remaining focused for the grace period stops both channels. A sample with no foreground window currently resets the grace timer.
+**Guard game focus** (Settings → Automation) watches a selected game process so keys are not typed into other windows. Choose what happens when the game loses focus:
+
+- **Stop macro**: after the game has been focused once, another window staying in front for about a second stops both channels.
+- **Pause & resume**: the run starts paused and sends nothing until the game is in front, pauses within about 0.1 s when you switch away (releasing every held key and right-click), and resumes automatically when you return. An interrupted skill cycle restarts from its first step and is not counted toward Repeat N. The header and compact bar show **Waiting for game** while paused, and elapsed time excludes paused time.
+
+In both modes, a moment with no foreground window (for example, showing the desktop) changes nothing.
+
+If the selected game runs as administrator while this app does not, Windows silently blocks the injected keys. Settings shows a warning under the game picker, and starting a run shows the same warning.
 
 Saved profiles run independently of the editor: triggering B while editing A leaves A's edits and save target intact. Playback highlighting applies only to runs started from the current editor. Hold release cancels pending startup as well as active playback. Leaving Skills cancels recording; emergency stop also cancels pending recorder startup.
 
@@ -107,14 +116,16 @@ Settings contains:
 - Always on top.
 - Recording countdown.
 - Emergency-stop shortcut.
-- Auto-stop game process.
+- Guard game focus, its game process, and the focus-loss action (stop or pause & resume).
 - Combo directory used by file pickers.
 
 Settings are grouped into flat **Window & files**, **Automation**, and **Safety** sections separated by dividers. The game-process picker is searchable and shows the recognizable application or window title above its executable name.
 
 ## Troubleshooting
 
-- If injected keys do not reach an elevated game, run the recorder as administrator too. Windows UIPI blocks a lower-privilege process from injecting into a higher-privilege process.
+- If injected keys do not reach an elevated game, run the recorder as administrator too. Windows UIPI blocks a lower-privilege process from injecting into a higher-privilege process. Settings → Automation reports whether the app runs as administrator and warns when the selected game is elevated.
+- Launching the app a second time focuses the existing window instead of starting another instance, because two instances would compete for the same shortcuts and keys.
+- Combo files must be `.json` files under 4 MB; Jitbit imports must be `.mcr` or `.txt` files under 8 MB. Save As adds `.json` when the name has no extension.
 - If a hotkey fails to register, check profile and emergency-shortcut conflicts and shortcuts owned by other applications.
 - If recording misses physical taps, use the procedure in [recorder-reliability.md](recorder-reliability.md) before changing polling behavior.
 - On Wayland/Linux, global shortcuts and synthetic input may be blocked by the operating system. Validate real behavior on Windows.

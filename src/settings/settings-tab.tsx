@@ -30,11 +30,19 @@ import {
 } from "@/shared/components/ui/select"
 import { useComboFiles } from "@/combo-file/use-combo-files"
 import { useRunningProcesses } from "@/settings/use-running-processes"
+import { BLOCKED_INPUT_MESSAGE, useInputAccess } from "@/settings/use-input-access"
 import { codeToLabel, codeToShortcut } from "@/shared/keycodes"
 import type { AutoStopConfig, CompactCorner, HotkeyBinding } from "@/shared/types"
 import { RECORD_COUNTDOWN_KEY } from "@/recorder/use-recorder"
 
 const COMBO_DIR_KEY = "combo-macro-combo-dir"
+const CORNER_LABELS: Record<CompactCorner, string> = {
+  auto: "Auto (nearest)",
+  "top-right": "Top-right",
+  "top-left": "Top-left",
+  "bottom-right": "Bottom-right",
+  "bottom-left": "Bottom-left",
+}
 
 type SettingsTabProps = {
   compactCorner: CompactCorner
@@ -70,6 +78,7 @@ export function SettingsTab({ compactCorner, onSetCompactCorner, autoStop, onSet
   })
   const { refreshComboFiles } = useComboFiles()
   const { processes, loading, refresh } = useRunningProcesses()
+  const { access, refresh: refreshAccess } = useInputAccess(autoStop.gameProcess)
 
   useEffect(() => {
     if (!capturingEmergency) return
@@ -211,8 +220,8 @@ export function SettingsTab({ compactCorner, onSetCompactCorner, autoStop, onSet
         <div className="flex items-center justify-between gap-4">
           <Label className="font-normal">Snap compact to</Label>
           <Select value={compactCorner} onValueChange={(v) => onSetCompactCorner(v as CompactCorner)}>
-            <SelectTrigger size="sm" className="w-[150px]">
-              <SelectValue />
+            <SelectTrigger size="sm" className="w-[150px]" aria-label="Snap compact to">
+              <SelectValue>{(value: CompactCorner) => CORNER_LABELS[value] ?? value}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="auto">Auto (nearest)</SelectItem>
@@ -230,15 +239,44 @@ export function SettingsTab({ compactCorner, onSetCompactCorner, autoStop, onSet
         <h2 className="text-[13px] font-semibold">Automation</h2>
 
         <div className="flex items-center justify-between gap-4">
-          <Label htmlFor="auto-stop" className="font-normal">
-            Stop when game loses focus
-          </Label>
+          <div>
+            <Label htmlFor="auto-stop" className="font-normal">
+              Guard game focus
+            </Label>
+            <p className="text-[11px] leading-4 text-muted-foreground">Never send keys to other windows.</p>
+          </div>
           <Switch
             id="auto-stop"
             checked={autoStop.enabled}
             onCheckedChange={(v) => onSetAutoStop({ ...autoStop, enabled: v })}
           />
         </div>
+
+        <div className="flex items-center justify-between gap-4">
+          <Label className="font-normal">When focus is lost</Label>
+          <Select
+            value={autoStop.onFocusLoss}
+            onValueChange={(v) => onSetAutoStop({ ...autoStop, onFocusLoss: v === "pause" ? "pause" : "stop" })}
+            disabled={!autoStop.enabled}
+          >
+            <SelectTrigger size="sm" className="w-[150px]" aria-label="When focus is lost">
+              <SelectValue>{(value: string) => value === "pause" ? "Pause & resume" : "Stop macro"}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="stop">Stop macro</SelectItem>
+              <SelectItem value="pause">Pause &amp; resume</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        {autoStop.enabled && (
+          <p className="text-[11px] leading-4 text-muted-foreground">
+            {!autoStop.gameProcess.trim()
+              ? "Pick the game process below to activate the guard."
+              : autoStop.onFocusLoss === "pause"
+                ? "Runs wait until the game is in front, pause instantly when you switch away, and resume when you return."
+                : "Runs stop when another window stays in front for about a second."}
+          </p>
+        )}
 
         <div className="flex flex-col gap-1.5">
           <div>
@@ -257,6 +295,8 @@ export function SettingsTab({ compactCorner, onSetCompactCorner, autoStop, onSet
               if (open) {
                 setProcessQuery("")
                 refresh()
+              } else {
+                void refreshAccess()
               }
             }}
             itemToStringLabel={(v) => v}
@@ -293,6 +333,18 @@ export function SettingsTab({ compactCorner, onSetCompactCorner, autoStop, onSet
             </ComboboxContent>
           </Combobox>
         </div>
+        {access?.blocked ? (
+          <p role="alert" className="flex items-start gap-1.5 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-[11px] leading-4 text-destructive">
+            <ShieldAlert className="mt-px size-3.5 shrink-0" />
+            {BLOCKED_INPUT_MESSAGE}
+          </p>
+        ) : (
+          <p className="flex items-center gap-1.5 text-[11px] leading-4 text-muted-foreground">
+            <span>Running as {access?.appElevated ? "administrator" : "standard user"}</span>
+            {autoStop.gameProcess.trim() && access && !access.gameRunning && <span>· game not running</span>}
+            <Button size="xs" variant="ghost" className="ml-auto h-5 px-1.5 text-[11px]" onClick={() => { void refreshAccess() }}>Check</Button>
+          </p>
+        )}
         <h3 className="mt-1 border-t pt-2 text-[13px] font-semibold">Recording</h3>
         <div className="flex items-center justify-between gap-4">
           <div>
@@ -305,7 +357,7 @@ export function SettingsTab({ compactCorner, onSetCompactCorner, autoStop, onSet
               if (value !== "custom") updateRecordCountdown(value)
               else if (["3", "5", "10"].includes(recordCountdown)) updateRecordCountdown("4")
             }}>
-              <SelectTrigger size="sm" className="w-24"><SelectValue /></SelectTrigger>
+              <SelectTrigger size="sm" className="w-24" aria-label="Recording countdown"><SelectValue>{(value: string) => value === "custom" ? "Custom" : `${value} sec`}</SelectValue></SelectTrigger>
               <SelectContent>
                 <SelectItem value="3">3 sec</SelectItem>
                 <SelectItem value="5">5 sec</SelectItem>

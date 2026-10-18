@@ -22,8 +22,15 @@ All commands are registered in `src-tauri/src/lib.rs`.
 | `stop_recording` | none | `RecordedEvent[]` | `recorder/use-recorder.ts` |
 | `set_hard_corners` | `{enabled}` | `()` | compact mode |
 | `list_processes` | none | `ProcessInfo[]` | Settings process picker |
+| `check_input_access` | `{gameProcess}` | `InputAccess` | `settings/use-input-access.ts` (Settings warning, run-start warning) |
 
-`RunnerStatus` is `{sessionId, potionsRunning, skillsRunning}`. Explicit `stop_all` clears the session to zero. Repeat completion clears channel flags but currently retains the last session ID, so use the channel flags to determine whether anything is running. A start with at least one supplied channel receives a monotonically increasing backend-issued session ID.
+`RunnerStatus` is `{sessionId, potionsRunning, skillsRunning, paused}`. `paused` is true only while a pause-mode run waits for the game window; it is false whenever nothing runs. Explicit `stop_all` clears the session to zero. Repeat completion clears channel flags but currently retains the last session ID, so use the channel flags to determine whether anything is running. A start with at least one supplied channel receives a monotonically increasing backend-issued session ID.
+
+`InputAccess` is `{appElevated, gameRunning, gameElevated: boolean|null, blocked}`. `gameElevated` is `true` when the game token is elevated or unreadable from this integrity level, `null` when unknown or not running; `blocked` means `gameElevated && !appElevated`.
+
+`autoStop` is `{enabled, gameProcess, onFocusLoss}` where `onFocusLoss` is `"stop"` or `"pause"`. Rust treats an absent `onFocusLoss` as `"stop"`.
+
+File commands accept only absolute paths. Combo commands (`save_file`, `read_file`, `read_backup_file`, `restore_backup_file`) require a `.json` extension (case-insensitive) and a maximum of 4 MiB; `read_jitbit_file` requires `.mcr` or `.txt` and a maximum of 8 MiB. Violations return an error string without touching the file. Recording keeps at most 20,000 events.
 
 `RecordedEvent` is `{timestampMs, key, action}`, where action is `keydown` or `keyup` and timestamps are monotonic milliseconds from recording start.
 
@@ -36,6 +43,7 @@ All commands are registered in `src-tauri/src/lib.rs`.
 | `macro-step` | Rust → UI | `{sessionId,stepIndex}` | Enabled skill-step index, capped near 60 Hz |
 | `macro-finished` | Rust → UI | `{sessionId,channel,cycle,reason:"repeat-complete"\|"injection-failure",error?}` | Channel completion or worker failure |
 | `macro-auto-stopped` | Rust → UI | `{sessionId,reason:"focus-lost"}` | Focus monitor stopped both channels |
+| `macro-paused` | Rust → UI | `{sessionId,paused}` | Pause-mode focus transition; channels keep running but inject nothing while paused |
 | `macro-stop-requested` | UI DOM event | no payload | Immediately cancels pending profile loads and ownership on every stop intent |
 | `macro-emergency-stop` | UI DOM event | no payload | Cancels recording/countdown after emergency stop |
 
@@ -93,7 +101,7 @@ Shared conversion rejects malformed numeric inputs; Rust validates supported key
 | `combo-macro-always-on-top` | boolean string |
 | `combo-macro-compact-corner` | `auto`, `top-right`, `top-left`, `bottom-right`, or `bottom-left` |
 | `combo-macro-recent-files` | JSON string array, maximum eight |
-| `combo-macro-auto-stop` | `{enabled,gameProcess}` |
+| `combo-macro-auto-stop` | `{enabled,gameProcess,onFocusLoss}`; missing or unknown `onFocusLoss` loads as `"stop"` |
 | `combo-macro-emergency-hotkey` | optional shortcut; absence means unset |
 | `combo-macro-record-countdown` | integer seconds from 1–60, default 3 |
 | `combo-macro-skill-editor-view` | `list` or `timeline` |

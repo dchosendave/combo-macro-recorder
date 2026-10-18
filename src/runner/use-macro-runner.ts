@@ -14,7 +14,7 @@ type UseMacroRunnerArgs = {
   onStart?: () => void
   onStop?: () => void
 }
-type RunnerStatus = { sessionId: number; potionsRunning: boolean; skillsRunning: boolean }
+type RunnerStatus = { sessionId: number; potionsRunning: boolean; skillsRunning: boolean; paused?: boolean }
 type Channel = "potions" | "skills"
 type Completion = { sessionId: number; channel: Channel; cycle: number; reason: "repeat-complete" | "injection-failure"; error?: string }
 export type RunStopReason = "manual" | "emergency" | "repeat-complete" | "focus-lost" | "profile-switch" | "startup-failure" | "injection-failure"
@@ -22,7 +22,7 @@ export type RunStopReason = "manual" | "emergency" | "repeat-complete" | "focus-
 export function useMacroRunner(args: UseMacroRunnerArgs) {
   const argsRef = useRef(args)
   argsRef.current = args
-  const [status, setStatus] = useState<RunnerStatus>({ sessionId: 0, potionsRunning: false, skillsRunning: false })
+  const [status, setStatus] = useState<RunnerStatus>({ sessionId: 0, potionsRunning: false, skillsRunning: false, paused: false })
   const statusRef = useRef(status)
   const [elapsed, setElapsed] = useState(0)
   const [potionsCycles, setPotionsCycles] = useState(0)
@@ -36,7 +36,8 @@ export function useMacroRunner(args: UseMacroRunnerArgs) {
   const listenersReady = useRef<Promise<void>>(Promise.resolve())
   // Completion may arrive before its start command response. Keep the newest
   // session's terminal facts so a late response cannot resurrect a finished run.
-  const terminal = useRef<{ sessionId: number; potions?: Completion; skills?: Completion; focusLost?: boolean }>({ sessionId: 0 })
+  // The newest pause transition is kept with them for the same reason.
+  const terminal = useRef<{ sessionId: number; potions?: Completion; skills?: Completion; focusLost?: boolean; paused?: boolean }>({ sessionId: 0 })
   const enqueue = useCallback(<T,>(operation: () => Promise<T>): Promise<T> => {
     const result = queue.current.then(operation, operation)
     queue.current = result.catch(() => {})
@@ -45,7 +46,7 @@ export function useMacroRunner(args: UseMacroRunnerArgs) {
 
   const applyStatus = useCallback((incoming: RunnerStatus) => {
     const previous = statusRef.current
-    const next = { ...incoming }
+    const next = { ...incoming, paused: !!incoming.paused }
     const ended = terminal.current
     if (next.sessionId !== previous.sessionId && next.sessionId !== 0) {
       setElapsed(0)
@@ -57,12 +58,14 @@ export function useMacroRunner(args: UseMacroRunnerArgs) {
       if (ended.potions) { next.potionsRunning = false; setPotionsCycles(ended.potions.cycle) }
       if (ended.skills) { next.skillsRunning = false; setSkillsCycles(ended.skills.cycle) }
       if (ended.focusLost) next.potionsRunning = next.skillsRunning = false
+      if (ended.paused !== undefined) next.paused = ended.paused
       const reason = ended.focusLost ? "focus-lost" : ended.skills?.reason ?? ended.potions?.reason
       if (reason) setLastStopReason(reason)
     }
     statusRef.current = next
     setStatus(next)
     const running = next.potionsRunning || next.skillsRunning
+    if (!running) next.paused = false
     if (running && (next.sessionId !== previous.sessionId || !(previous.potionsRunning || previous.skillsRunning))) argsRef.current.onStart?.()
     if (!running && (previous.potionsRunning || previous.skillsRunning)) argsRef.current.onStop?.()
     return running
@@ -130,11 +133,14 @@ export function useMacroRunner(args: UseMacroRunnerArgs) {
   }, [startCombo, stopAll])
   const anyRunning = status.potionsRunning || status.skillsRunning
 
+  const paused = anyRunning && !!status.paused
+
+  // Elapsed time counts active playback only; waiting for the game is excluded.
   useEffect(() => {
-    if (!anyRunning) return
+    if (!anyRunning || paused) return
     const timer = setInterval(() => setElapsed((value) => value + 1), 1000)
     return () => clearInterval(timer)
-  }, [anyRunning, status.sessionId])
+  }, [anyRunning, paused, status.sessionId])
 
   useEffect(() => {
     let disposed = false
@@ -155,6 +161,11 @@ export function useMacroRunner(args: UseMacroRunnerArgs) {
         terminal.current[payload.channel] = payload
         if (payload.sessionId === statusRef.current.sessionId) applyStatus(statusRef.current)
         if (payload.reason === "injection-failure") toast.error(payload.error ?? "Input injection failed")
+      }),
+      listen<{ sessionId: number; paused: boolean }>("macro-paused", ({ payload }) => {
+        if (!rememberSession(payload.sessionId)) return
+        terminal.current.paused = payload.paused
+        if (payload.sessionId === statusRef.current.sessionId) applyStatus(statusRef.current)
       }),
       listen<{ sessionId: number; reason: string }>("macro-auto-stopped", ({ payload }) => {
         if (!rememberSession(payload.sessionId)) return
@@ -179,7 +190,7 @@ export function useMacroRunner(args: UseMacroRunnerArgs) {
   }, [applyStatus])
 
   return {
-    ...status, commandPending, anyRunning, elapsed, potionsCycles, skillsCycles,
+    ...status, paused, commandPending, anyRunning, elapsed, potionsCycles, skillsCycles,
     activeSkillStepIndex: status.skillsRunning && skillStepEvent?.sessionId === status.sessionId ? skillStepEvent.stepIndex : null,
     lastStopReason, toggleRunning, startCombo, stopAll,
   }

@@ -84,6 +84,9 @@ fn vk_to_readable(vk: i32) -> String {
 
 // ── Polling thread ─────────────────────────────────────
 
+/// Upper bound on captured transitions per recording (about 10,000 presses).
+const MAX_RECORDED_EVENTS: usize = 20_000;
+
 // Keys we care about: letters, digits, F-keys, and common special keys.
 // Modifier keys (Ctrl=0x11, Alt=0x12, Shift=0x10) are skipped.
 fn should_track(vk: i32) -> bool {
@@ -131,7 +134,10 @@ fn poll_thread(stop: Arc<AtomicBool>) {
                 for event in &mut batch {
                     event.timestamp_ms = elapsed;
                 }
-                state.events.extend(batch);
+                // A forgotten recording must not grow without bound; anything
+                // past the cap could not be edited as steps anyway.
+                let room = MAX_RECORDED_EVENTS.saturating_sub(state.events.len());
+                state.events.extend(batch.into_iter().take(room));
             }
         }
 
