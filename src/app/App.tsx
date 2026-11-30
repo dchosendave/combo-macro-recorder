@@ -231,7 +231,7 @@ function App() {
   }, [settings, stopAll, newCombo, isProcessing])
 
   const [activeTab, setActiveTab] = useState<"combo" | "profiles" | "settings">("combo")
-  const [innerTab, setInnerTab] = useState<"potions" | "skills">("potions")
+  const [innerTab, setInnerTab] = useState<"potions" | "skills">("skills")
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Tab") {
@@ -355,6 +355,16 @@ function App() {
                 hasComboFile={currentFilePath !== null}
                 activeRunStepIndex={runningProfileIdRef.current ? null : activeSkillStepIndex}
                 runnerActive={anyRunning}
+                assignHotkey={{
+                  path: currentFilePath,
+                  isDirty,
+                  busy: isProcessing,
+                  hotkeys: settings.hotkeys,
+                  emergencyHotkey,
+                  onSave: saveFile,
+                  onAssign: settings.assignComboHotkey,
+                  onUnassign: settings.unassignComboHotkey,
+                }}
               />
             )
           ) : activeTab === "profiles" ? (
@@ -364,6 +374,9 @@ function App() {
               registrationStatus={registrationStatus}
               registrationError={registrationError}
               unavailablePaths={unavailablePaths}
+              currentFilePath={currentFilePath}
+              onAssignCombo={settings.assignComboHotkey}
+              onUnassignCombo={settings.unassignComboHotkey}
               onAddHotkey={settings.addHotkey}
               onDeleteHotkey={settings.deleteHotkey}
               onUpdateHotkey={settings.updateHotkeyBinding}

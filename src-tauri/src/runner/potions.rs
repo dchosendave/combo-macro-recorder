@@ -101,11 +101,7 @@ fn run_potions_gated<R: Runtime>(
         return Ok(());
     }
 
-    let mut guard = KeyReleaseGuard::new(
-        injector,
-        sequence.iter().map(|c| Key::Unicode(*c)).collect(),
-        false,
-    );
+    let mut guard = KeyReleaseGuard::new(injector);
 
     let mut cycle: u64 = 0;
     let mut dirty = false;
@@ -133,6 +129,9 @@ fn run_potions_gated<R: Runtime>(
             guard.release(Key::Unicode(*ch))?;
         }
         if !running.load(Ordering::SeqCst) { break; }
+        // A pause during the last key's hold cut that hold short: the cycle
+        // did not complete, so it must not count toward Repeat-N.
+        if paused.load(Ordering::SeqCst) { continue; }
         cycle += 1;
         if cycle % 10 == 0 {
             let _ = app.emit(
@@ -244,9 +243,7 @@ mod tests {
                 InjectedEvent::Release(Key::Unicode('q')),
                 InjectedEvent::Press(Key::Unicode('w')),
                 InjectedEvent::Release(Key::Unicode('w')),
-                // guard cleanup on loop exit
-                InjectedEvent::Release(Key::Unicode('q')),
-                InjectedEvent::Release(Key::Unicode('w')),
+                // nothing is held at exit, so cleanup sends nothing
             ]
         );
         assert!(
@@ -273,7 +270,6 @@ mod tests {
             events,
             vec![
                 InjectedEvent::Press(Key::Unicode('q')),
-                InjectedEvent::Release(Key::Unicode('q')),
                 InjectedEvent::Release(Key::Unicode('q')),
             ]
         );
@@ -305,8 +301,8 @@ mod tests {
             !events.is_empty(),
             "loop should have injected before cancellation"
         );
-        // Every pressed key must be released (mid-loop or cleanup), and the
-        // cleanup pass releases the full sequence last.
+        // Every press is matched by exactly one release: the interrupted hold
+        // is released by cleanup, and nothing else gets a stray key-up.
         let mut pressed = std::collections::HashMap::new();
         for e in &events {
             match e {
@@ -316,18 +312,10 @@ mod tests {
             }
         }
         assert!(
-            pressed.values().all(|v| *v <= 0),
-            "every pressed key must be released: {pressed:?}"
+            pressed.values().all(|v| *v == 0),
+            "presses and releases must balance: {pressed:?}"
         );
-        assert!(
-            events.ends_with(&[
-                InjectedEvent::Release(Key::Unicode('q')),
-                InjectedEvent::Release(Key::Unicode('w')),
-                InjectedEvent::Release(Key::Unicode('e')),
-                InjectedEvent::Release(Key::Unicode('r')),
-            ]),
-            "cleanup must release the full sequence last"
-        );
+        assert!(matches!(events.last(), Some(InjectedEvent::Release(_))));
         assert!(
             !running.load(Ordering::SeqCst),
             "cancelled loop must clear running"

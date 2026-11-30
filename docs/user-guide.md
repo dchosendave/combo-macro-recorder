@@ -4,7 +4,7 @@ Hamin Macro Recorder builds and runs potion and skill-key sequences. Real global
 
 ## Start a combo
 
-On first launch, open an existing JSON combo, create an untitled combo, or skip the welcome screen. The Help button at the right of the navigation bar reopens a non-destructive feature guide at any time.
+On first launch, open an existing JSON combo, create an untitled combo, or skip the welcome screen. The app opens on the **Skills** tab so you can add or record a combo right away; Potions, Hotkeys, and Settings follow it in the navigation bar. The Help button at the right of the navigation bar reopens a non-destructive feature guide at any time.
 
 The header keeps Run/Stop visible and groups New, Open, Save, Save As, and recent files under **File**. An **Unsaved** badge means the editor differs from the last opened or saved version.
 
@@ -19,7 +19,7 @@ In **Potions**:
 
 ## Skills
 
-In **Skills**, unlock the editor before changing steps. A combo can contain:
+In **Skills**, the List view is editable right away. A combo can contain:
 
 - KeyDown — press and hold a key.
 - KeyUp — release a key.
@@ -38,13 +38,13 @@ List view is the step editor. Timeline view is a read-only visualization of cumu
 - Click selects one step.
 - Ctrl-click toggles individual steps.
 - Shift-click selects a range from the selection anchor.
-- Ctrl+A selects all steps while unlocked.
+- Ctrl+A selects all steps.
 - Delete removes selected steps.
 - Ctrl+D duplicates the selected block.
 - Ctrl+C, Ctrl+X, and Ctrl+V copy, cut, and paste steps inside the application.
 - Ctrl+Up and Ctrl+Down move the selected block.
 
-While the editor is unlocked, drag anywhere on a row's non-interactive surface to reorder it. Inputs, key pickers, and action buttons remain reserved for editing. Dragging one row in a multi-selection moves the selected rows together.
+Drag anywhere on a row's non-interactive surface to reorder it. Inputs, key pickers, and action buttons remain reserved for editing. Dragging one row in a multi-selection moves the selected rows together.
 
 List view uses a dense command grid with fixed Type, Value, and Actions columns. The header stays visible while the rows scroll; key and delay values remain editable inline. The compact **View** menu switches between List and Timeline and chooses text or icon step labels.
 
@@ -62,7 +62,7 @@ Open **Playback** in the Skills toolbar to change speed, repeat mode, or repeat 
 
 Record captures supported keyboard transitions system-wide. Before capture, the configurable countdown gives time to focus the game. Settings offers 3, 5, 10, or a custom 1–60 seconds. Escape, Cancel, or the emergency-stop shortcut cancels a pending countdown.
 
-Stopping recording converts timestamp differences into Delay steps. Modifier keys such as Shift, Ctrl, and Alt are intentionally not recorded.
+Stopping recording converts timestamp differences into Delay steps. Modifier keys such as Shift, Ctrl, and Alt are intentionally not recorded. Numpad keys and F1–F24 are recorded and replay as themselves. A very long recording stops capturing new presses after 20,000 events and shows a warning; every captured press keeps its release.
 
 ## Save and recovery
 
@@ -72,7 +72,11 @@ If opening the primary file fails and the backup is valid, the app offers recove
 
 ## Hotkeys
 
-Each named profile has a shortcut, run mode, and combo-file assignment:
+The Hotkeys tab lists every combo in your combo folder, plus the open combo and any mapped combo stored elsewhere. If no folder is set, use **Choose combo folder**.
+
+To map a combo, click **Set key** beside it and press a shortcut; it is assigned as Toggle when you release the key. Escape cancels. The X clears it. While setting a key, existing hotkeys do not start macros, and a taken key names its current owner. You can also use **Assign hotkey** in the Skills toolbar for the open combo; an untitled combo is saved first. A hotkey always runs the last saved version. Letters, digits, Space, and Enter without a modifier show a warning because Windows no longer passes them to the game while assigned.
+
+**Advanced** holds every hotkey with its full settings. Each has a shortcut, run mode, and combo-file assignment:
 
 - **Toggle** — start when stopped; stop when running.
 - **Hold** — run while the shortcut is held; releasing stops only that profile’s run.
@@ -80,7 +84,7 @@ Each named profile has a shortcut, run mode, and combo-file assignment:
 - **Stop only** — stops the current macro.
 - **Cycle** — advances through an ordered list of combo files and wraps.
 
-Cycle mode skips unavailable files and warns. Hotkeys appear in one flat, divided list rather than separate cards; rows are numbered `Hotkey 1`, `Hotkey 2`, and so on, and show readiness, shortcut, run mode, and combo assignment without requiring selection. Shortcut editing checks profile and emergency-stop conflicts. The Hotkeys page reports registration progress/failure, conflicts, unavailable assigned files, and each profile's readiness. New profiles start without a shortcut. Numpad shortcuts remain distinct from top-row digits.
+Cycle mode skips unavailable files and warns. Under Advanced, hotkeys appear in one flat, divided list rather than separate cards; rows are numbered `Hotkey 1`, `Hotkey 2`, and so on, and show readiness, shortcut, run mode, and combo assignment without requiring selection. Shortcut editing checks profile and emergency-stop conflicts. The Hotkeys page reports registration progress/failure, conflicts, unavailable assigned files, and each profile's readiness. New profiles start without a shortcut. Numpad shortcuts remain distinct from top-row digits. Saved combos are re-read when their file changes, so edits made outside the app apply on the next press; a deleted file reports a load error. If a switch is rejected, the running profile keeps running and its hotkey still stops it.
 
 ## Running and stopping
 
@@ -94,7 +98,7 @@ After stopping, the header identifies the last outcome: manual, emergency, Repea
 
 **Guard game focus** (Settings → Automation) watches a selected game process so keys are not typed into other windows. Choose what happens when the game loses focus:
 
-- **Stop macro**: after the game has been focused once, another window staying in front for about a second stops both channels.
+- **Stop macro**: the run sends nothing until the game is focused (the header shows Waiting for game). After that, another window staying in front for about a second stops both channels.
 - **Pause & resume**: the run starts paused and sends nothing until the game is in front, pauses within about 0.1 s when you switch away (releasing every held key and right-click), and resumes automatically when you return. An interrupted skill cycle restarts from its first step and is not counted toward Repeat N. The header and compact bar show **Waiting for game** while paused, and elapsed time excludes paused time.
 
 In both modes, a moment with no foreground window (for example, showing the desktop) changes nothing.
@@ -105,7 +109,7 @@ Saved profiles run independently of the editor: triggering B while editing A lea
 
 New/Open/Save/recovery cannot overlap. Native close (including Alt+F4) asks before discarding edits and waits while a file operation is active. Reset stops the runner before clearing settings. Always-on-top is restored at application startup.
 
-Repeat counts must be whole numbers; delays must be finite whole milliseconds, with a maximum effective delay of one day. Concurrent potion and skill channels cannot use the same Q/W/E/R keys; remove the overlap before starting. Jitbit import rejects malformed delay rows and warns about unsupported keyboard tokens.
+Repeat counts must be whole numbers; delays must be finite whole milliseconds, with a maximum effective delay of one day. A skill cycle always takes at least 10 ms, so a step list without delays repeats at most 100 times per second. Concurrent potion and skill channels cannot use the same Q/W/E/R keys; remove the overlap before starting. Jitbit import rejects malformed delay rows and warns about unsupported keyboard tokens.
 
 ## Settings
 

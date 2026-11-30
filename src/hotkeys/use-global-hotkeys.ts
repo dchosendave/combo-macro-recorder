@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { codeToShortcut } from "@/shared/keycodes"
 import { importComboFromString } from "@/combo-file/combo-io"
 import { toRunnerInputs, type RunnerInputs } from "@/runner/runner-inputs"
+import { CAPTURE_TAKEN_EVENT, isCapturingShortcut } from "@/hotkeys/use-shortcut-capture"
 import type { CurrentCombo, HotkeyBinding } from "@/shared/types"
 
 type UseGlobalHotkeysArgs = {
@@ -26,7 +27,7 @@ export type HotkeyRegistrationStatus = "idle" | "pending" | "ready" | "error"
  *
  * Flow: registers shortcuts (debounced) via `set_hotkeys`; the Rust global-shortcut
  * handler emits a `macro-hotkey` event with the profile id and press/release state.
- * Combos are preloaded into a cache so presses are instant; a monotonic token makes
+ * Combos are preloaded into a cache, revalidated by file stamp on each press; a monotonic token makes
  * the last press win if a file load is still in flight. A press on the profile that
  * is already running stops it instead.
  */
@@ -95,9 +96,10 @@ export function useGlobalHotkeys({
     return () => { cancelled = true; clearTimeout(timer) }
   }, [hotkeys, emergencyHotkey])
 
-  // Parsed-combo cache so switching is instant and deterministic (no per-press
-  // disk read/parse latency).
-  const comboCacheRef = useRef<Map<string, CurrentCombo>>(new Map())
+  // Parsed-combo cache so switching avoids a per-press read/parse. Each entry
+  // keeps the file's stamp (mtime + size); a press re-reads only when the
+  // stamp changed, so edits made outside the app are never run stale.
+  const comboCacheRef = useRef<Map<string, { combo: CurrentCombo; stamp: string | null | undefined }>>(new Map())
 
   // Monotonic token; every combo-file press bumps it so any in-flight load from
   // an older press self-cancels → "last press wins".
@@ -112,13 +114,18 @@ export function useGlobalHotkeys({
   // Reads a combo file into the cache. If a save (cache invalidation) landed
   // while a read was in flight, retries until stable so the cached snapshot is
   // never older than the last save.
+  const fileStamp = (path: string) =>
+    invoke<string>("combo_file_stamp", { path }).then((stamp) => stamp, () => null)
+
   const readComboFresh = async (path: string): Promise<CurrentCombo> => {
     for (;;) {
       const gen = cacheGenRef.current
-      const content = await invoke<string>("read_file", { path })
+      // The stamp is requested first and alongside the read so a press costs
+      // one round trip; a write racing the read is caught by the next change.
+      const [stamp, content] = await Promise.all([fileStamp(path), invoke<string>("read_file", { path })])
       if (gen !== cacheGenRef.current) continue
       const combo = importComboFromString(content)
-      comboCacheRef.current.set(path, combo)
+      comboCacheRef.current.set(path, { combo, stamp })
       setUnavailablePaths((current) => current.filter((item) => item !== path))
       return combo
     }
@@ -157,6 +164,18 @@ export function useGlobalHotkeys({
     }
   }, [comboPathsKey])  // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Serves the cached combo when the file is unchanged, otherwise re-reads it.
+  // A missing file has no stamp, so it is re-read and fails instead of
+  // running a deleted combo from memory.
+  const loadCombo = async (path: string): Promise<CurrentCombo> => {
+    const cached = comboCacheRef.current.get(path)
+    if (cached && cached.stamp !== null) {
+      const stamp = await fileStamp(path)
+      if (stamp !== null && stamp === cached.stamp) return cached.combo
+    }
+    return readComboFresh(path)
+  }
+
   const clearCachedCombo = (path: string) => {
     comboCacheRef.current.delete(path)
     // Invalidate any read still in flight so it can't repopulate stale data.
@@ -189,6 +208,11 @@ export function useGlobalHotkeys({
       }
       const profile = hotkeysRef.current.find((p) => p.id === hotkeyId)
       if (!profile) return
+      // Pressing a taken key while assigning one reports it instead of running it.
+      if (state === "pressed" && isCapturingShortcut()) {
+        window.dispatchEvent(new CustomEvent(CAPTURE_TAKEN_EVENT, { detail: hotkeyId }))
+        return
+      }
       const mode = profile.mode ?? "toggle"
 
       if (state === "released") {
@@ -210,6 +234,14 @@ export function useGlobalHotkeys({
       if ((mode === "start" || mode === "hold") && runningProfileIdRef.current === profile.id) return
 
       const token = ++seqRef.current
+      // A failed start leaves whatever was running untouched (Rust validates
+      // before stopping), so the running profile must be restored, not
+      // cleared — otherwise its own hotkey would restart it instead of
+      // stopping it. If the backend did stop, `onStop` already cleared it.
+      const previousProfileId = runningProfileIdRef.current
+      const restorePrevious = () => {
+        if (runningProfileIdRef.current === profile.id) runningProfileIdRef.current = previousProfileId
+      }
       if (mode === "hold" || mode === "start") runningProfileIdRef.current = profile.id
 
       if (mode === "cycle") {
@@ -223,8 +255,7 @@ export function useGlobalHotkeys({
           const index = (startIndex + offset) % paths.length
           const path = paths[index]
           try {
-            let combo = comboCacheRef.current.get(path)
-            if (!combo) combo = await readComboFresh(path)
+            const combo = await loadCombo(path)
             if (token !== seqRef.current) return
             const started = await startComboRef.current(toRunnerInputs(combo))
             if (token !== seqRef.current) return
@@ -247,7 +278,10 @@ export function useGlobalHotkeys({
           toggleRunningRef.current()
         } else {
           const started = await startCurrentComboRef.current()
-          if (token === seqRef.current) runningProfileIdRef.current = started !== false ? profile.id : null
+          if (token === seqRef.current) {
+            if (started !== false) runningProfileIdRef.current = profile.id
+            else restorePrevious()
+          }
         }
         return
       }
@@ -263,18 +297,18 @@ export function useGlobalHotkeys({
 
       // Switch: load (cached) combo, then start it with its own config.
       try {
-        let combo = comboCacheRef.current.get(profile.comboPath)
-        if (!combo) {
-          combo = await readComboFresh(profile.comboPath)
-        }
+        const combo = await loadCombo(profile.comboPath)
         // A newer press superseded this one while we were loading.
         if (token !== seqRef.current) return
 
         const started = await startComboRef.current(toRunnerInputs(combo)) // atomic backend switch
-        if (token === seqRef.current) runningProfileIdRef.current = started !== false ? profile.id : null
+        if (token === seqRef.current) {
+          if (started !== false) runningProfileIdRef.current = profile.id
+          else restorePrevious()
+        }
       } catch {
         if (token === seqRef.current) {
-          runningProfileIdRef.current = null
+          restorePrevious()
           toast.error(`Failed to load ${profile.name}`)
         }
       }

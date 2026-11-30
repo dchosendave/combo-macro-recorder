@@ -25,9 +25,20 @@ pub struct RecordedEvent {
     pub action: String,
 }
 
+/// What `stop_recording` returns. `truncated` is true when the event cap was
+/// reached: later key presses were dropped (their releases are still kept so
+/// every recorded KeyDown has its KeyUp).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingResult {
+    pub events: Vec<RecordedEvent>,
+    pub truncated: bool,
+}
+
 pub struct RecordingState {
     pub active: bool,
     pub events: Vec<RecordedEvent>,
+    pub truncated: bool,
     pub start_time: std::time::Instant,
     pub thread_handle: Option<JoinHandle<()>>,
     pub stop_flag: Option<Arc<AtomicBool>>,
@@ -37,6 +48,7 @@ static RECORDING: LazyLock<Mutex<RecordingState>> = LazyLock::new(|| {
     Mutex::new(RecordingState {
         active: false,
         events: Vec::new(),
+        truncated: false,
         start_time: std::time::Instant::now(),
         thread_handle: None,
         stop_flag: None,
@@ -50,8 +62,7 @@ fn vk_to_readable(vk: i32) -> String {
         0x41..=0x5A => char::from_u32(vk as u32).unwrap_or('?').to_string(),
         0x30..=0x39 => char::from_u32(vk as u32).unwrap_or('?').to_string(),
         0x60..=0x69 => format!("Num{}", vk - 0x60),
-        0x70..=0x79 => format!("F{}", vk - 0x70 + 1),
-        0x7A..=0x83 => format!("F{}", vk - 0x7A + 11),
+        0x70..=0x87 => format!("F{}", vk - 0x70 + 1),
         0x08 => "Backspace".into(),
         0x09 => "Tab".into(),
         0x0D => "Enter".into(),
@@ -93,18 +104,45 @@ fn should_track(vk: i32) -> bool {
     matches!(vk as u32,
         0x08..=0x09 | 0x0D | 0x1B | 0x20..=0x28 |
         0x2D..=0x2E | 0x30..=0x39 | 0x41..=0x5A |
-        0x60..=0x69 | 0x70..=0x83 |
+        0x60..=0x69 | 0x70..=0x87 |
         0xBA..=0xBF | 0xC0 | 0xDB..=0xDE
     )
+}
+
+/// Appends one poll batch under the event cap. Once the cap is reached, new
+/// presses are dropped, but the release of every press that *was* recorded is
+/// still kept, so the converted steps never leave a key stuck down. Returns
+/// whether anything was dropped.
+fn append_capped(
+    events: &mut Vec<RecordedEvent>,
+    batch: Vec<(usize, RecordedEvent)>,
+    recorded_down: &mut [bool; 256],
+    cap: usize,
+) -> bool {
+    let mut dropped = false;
+    for (vk, event) in batch {
+        if event.action == "keyup" {
+            if std::mem::take(&mut recorded_down[vk]) {
+                events.push(event);
+            }
+        } else if events.len() < cap {
+            recorded_down[vk] = true;
+            events.push(event);
+        } else {
+            dropped = true;
+        }
+    }
+    dropped
 }
 
 fn poll_thread(stop: Arc<AtomicBool>) {
     set_high_priority();
 
     let mut prev = [false; 256];
+    let mut recorded_down = [false; 256];
 
     while !stop.load(Ordering::SeqCst) {
-        let mut batch: Vec<RecordedEvent> = Vec::new();
+        let mut batch: Vec<(usize, RecordedEvent)> = Vec::new();
 
         for vk in 1..255 {
             if !should_track(vk) {
@@ -119,11 +157,11 @@ fn poll_thread(stop: Arc<AtomicBool>) {
 
                     // Record with current timestamp (not elapsed — we fix it after stop)
                     // Use a counter-based approach for more precise relative timing
-                    batch.push(RecordedEvent {
-                        timestamp_ms: 0, // will be recalculated
+                    batch.push((vk as usize, RecordedEvent {
+                        timestamp_ms: 0, // set below, once per batch
                         key: vk_to_readable(vk),
                         action: action.to_string(),
-                    });
+                    }));
                 }
             }
         }
@@ -131,13 +169,15 @@ fn poll_thread(stop: Arc<AtomicBool>) {
         if !batch.is_empty() {
             if let Ok(mut state) = RECORDING.lock() {
                 let elapsed = state.start_time.elapsed().as_millis() as u64;
-                for event in &mut batch {
+                for (_, event) in &mut batch {
                     event.timestamp_ms = elapsed;
                 }
                 // A forgotten recording must not grow without bound; anything
                 // past the cap could not be edited as steps anyway.
-                let room = MAX_RECORDED_EVENTS.saturating_sub(state.events.len());
-                state.events.extend(batch.into_iter().take(room));
+                let state = &mut *state;
+                if append_capped(&mut state.events, batch, &mut recorded_down, MAX_RECORDED_EVENTS) {
+                    state.truncated = true;
+                }
             }
         }
 
@@ -166,6 +206,7 @@ pub fn start_recording() -> Result<(), String> {
 
     state.active = true;
     state.events.clear();
+    state.truncated = false;
     state.start_time = std::time::Instant::now();
 
     let stop = Arc::new(AtomicBool::new(false));
@@ -182,9 +223,10 @@ pub fn start_recording() -> Result<(), String> {
 }
 
 /// Stops the recording poll thread, joins it, and returns the recorded events
-/// (keydown/keyup with millisecond timestamps relative to recording start).
+/// (keydown/keyup with millisecond timestamps relative to recording start)
+/// plus whether the event cap truncated the capture.
 #[tauri::command]
-pub fn stop_recording() -> Result<Vec<RecordedEvent>, String> {
+pub fn stop_recording() -> Result<RecordingResult, String> {
     let mut state = RECORDING.lock().map_err(|e| e.to_string())?;
 
     if !state.active {
@@ -211,7 +253,7 @@ pub fn stop_recording() -> Result<Vec<RecordedEvent>, String> {
     // No recalculation needed — the timestamp is already elapsed ms.
 
     let events = state.events.drain(..).collect();
-    Ok(events)
+    Ok(RecordingResult { events, truncated: std::mem::take(&mut state.truncated) })
 }
 
 #[cfg(test)]
@@ -265,7 +307,7 @@ mod tests {
         let wall = std::time::Instant::now();
         start_recording().expect("recording should start");
         std::thread::sleep(Duration::from_secs(3));
-        stop_recording().expect("recording should stop");
+        let _ = stop_recording().expect("recording should stop");
         let elapsed = wall.elapsed().as_secs_f64();
         let cpu_seconds = (process_cpu_100ns() - before) as f64 / 10_000_000.0;
         let cores = std::thread::available_parallelism().map_or(1, |count| count.get());
@@ -285,6 +327,8 @@ mod tests {
         assert_eq!(vk_to_readable(0x70), "F1");
         assert_eq!(vk_to_readable(0x7A), "F11");
         assert_eq!(vk_to_readable(0x83), "F20");
+        assert_eq!(vk_to_readable(0x84), "F21");
+        assert_eq!(vk_to_readable(0x87), "F24");
         assert_eq!(vk_to_readable(0x08), "Backspace");
         assert_eq!(vk_to_readable(0x0D), "Enter");
         assert_eq!(vk_to_readable(0x20), "Space");
@@ -319,17 +363,17 @@ mod tests {
     #[test]
     fn vk_to_readable_and_should_track_boundaries() {
         // Tracked range boundaries: PageUp..Down (0x21..=0x28), Insert/Delete,
-        // numpad digits, F1..F20, and the punctuation block 0xBA..=0xDE.
+        // numpad digits, F1..F24, and the punctuation block 0xBA..=0xDE.
         for vk in 0x21..=0x28 {
             assert!(should_track(vk), "0x{vk:X} (PageUp..Down) must be tracked");
         }
         for vk in [
-            0x2D, 0x2E, 0x60, 0x69, 0x70, 0x83, 0xBA, 0xBF, 0xC0, 0xDB, 0xDE,
+            0x2D, 0x2E, 0x60, 0x69, 0x70, 0x83, 0x84, 0x87, 0xBA, 0xBF, 0xC0, 0xDB, 0xDE,
         ] {
             assert!(should_track(vk), "0x{vk:X} must be tracked");
         }
         // Just outside the tracked ranges.
-        for vk in [0x1C, 0x2F, 0x5B, 0x84, 0x85] {
+        for vk in [0x1C, 0x2F, 0x5B, 0x88, 0x89] {
             assert!(!should_track(vk), "0x{vk:X} must NOT be tracked");
         }
 
@@ -353,8 +397,45 @@ mod tests {
         assert_eq!(vk_to_readable(0x83), "F20");
 
         // Unknown codes fall back to VK_<code>.
-        assert_eq!(vk_to_readable(0x85), "VK_133");
+        assert_eq!(vk_to_readable(0x88), "VK_136");
         assert_eq!(vk_to_readable(-1), "VK_-1");
+    }
+
+    fn event(key: &str, action: &str) -> RecordedEvent {
+        RecordedEvent { timestamp_ms: 0, key: key.into(), action: action.into() }
+    }
+
+    #[test]
+    fn capped_recording_drops_new_presses_but_keeps_their_releases() {
+        let mut events = Vec::new();
+        let mut down = [false; 256];
+        assert!(!append_capped(&mut events, vec![(0x41, event("A", "keydown"))], &mut down, 2));
+        // Cap: one more press fits, the next is dropped.
+        let dropped = append_capped(
+            &mut events,
+            vec![(0x42, event("B", "keydown")), (0x43, event("C", "keydown"))],
+            &mut down,
+            2,
+        );
+        assert!(dropped);
+        // Releases of recorded presses are kept past the cap; the dropped
+        // press's release is dropped too, so nothing is left unmatched.
+        append_capped(
+            &mut events,
+            vec![(0x41, event("A", "keyup")), (0x42, event("B", "keyup")), (0x43, event("C", "keyup"))],
+            &mut down,
+            2,
+        );
+        let keys: Vec<_> = events.iter().map(|e| format!("{}:{}", e.key, e.action)).collect();
+        assert_eq!(keys, ["A:keydown", "B:keydown", "A:keyup", "B:keyup"]);
+    }
+
+    #[test]
+    fn keys_held_before_recording_starts_do_not_record_a_lone_keyup() {
+        let mut events = Vec::new();
+        let mut down = [false; 256];
+        append_capped(&mut events, vec![(0x0D, event("Enter", "keyup"))], &mut down, 10);
+        assert!(events.is_empty());
     }
 
     #[test]
@@ -366,7 +447,8 @@ mod tests {
         assert!(start_recording().is_err(), "double-start must error");
 
         std::thread::sleep(std::time::Duration::from_millis(10));
-        let events = stop_recording().expect("recording should stop");
+        let RecordingResult { events, truncated } = stop_recording().expect("recording should stop");
+        assert!(!truncated);
 
         for e in &events {
             assert!(

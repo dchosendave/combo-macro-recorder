@@ -1,6 +1,6 @@
-import { useState, useEffect } from "react"
+import { useState } from "react"
 import { open } from "@tauri-apps/plugin-dialog"
-import { AlertCircle, ArrowUp, ArrowDown, CheckCircle2, FileJson, LoaderCircle, Pencil, Plus, Trash2 } from "lucide-react"
+import { AlertCircle, ArrowUp, ArrowDown, CheckCircle2, ChevronDown, ChevronRight, FileJson, LoaderCircle, Pencil, Plus, Trash2 } from "lucide-react"
 import { Button } from "@/shared/components/ui/button"
 import { Kbd } from "@/shared/components/ui/kbd"
 import {
@@ -15,9 +15,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/shared/components/ui/tooltip"
-import { codeToLabel, codeToShortcut } from "@/shared/keycodes"
+import { codeToLabel } from "@/shared/keycodes"
 import { useComboFiles } from "@/combo-file/use-combo-files"
-import { toast } from "sonner"
+import { ComboHotkeyList } from "@/hotkeys/combo-hotkey-list"
+import { useShortcutCapture } from "@/hotkeys/use-shortcut-capture"
 import type { HotkeyBinding, HotkeyMode } from "@/shared/types"
 import type { HotkeyRegistrationStatus } from "@/hotkeys/use-global-hotkeys"
 import { Alert, AlertDescription, AlertTitle } from "@/shared/components/ui/alert"
@@ -37,6 +38,9 @@ type HotkeysTabProps = {
   registrationStatus?: HotkeyRegistrationStatus
   registrationError?: string | null
   unavailablePaths?: string[]
+  currentFilePath: string | null
+  onAssignCombo: (path: string, shortcut: string) => void
+  onUnassignCombo: (path: string) => void
   onAddHotkey: () => void
   onDeleteHotkey: (id: string) => void
   onUpdateHotkey: (id: string, hotkey: string) => void
@@ -53,6 +57,9 @@ export function HotkeysTab({
   registrationStatus = "idle",
   registrationError = null,
   unavailablePaths = [],
+  currentFilePath,
+  onAssignCombo,
+  onUnassignCombo,
   onAddHotkey,
   onDeleteHotkey,
   onUpdateHotkey,
@@ -62,8 +69,15 @@ export function HotkeysTab({
   onMoveHotkeyUp,
   onMoveHotkeyDown,
 }: HotkeysTabProps) {
-  const [capturingId, setCapturingId] = useState<string | null>(null)
-  const { comboFiles } = useComboFiles()
+  const { target: capturingId, start: startCapture, cancel: cancelCapture } = useShortcutCapture({
+    hotkeys,
+    emergencyHotkey,
+    ownerId: (id) => id,
+    onCapture: onUpdateHotkey,
+  })
+  const folder = useComboFiles()
+  const { comboFiles } = folder
+  const [showAdvanced, setShowAdvanced] = useState<boolean | null>(null)
   const duplicateShortcuts = new Set(
     hotkeys.filter((profile, index) => profile.hotkey && hotkeys.findIndex((item) => item.hotkey === profile.hotkey) !== index).map((profile) => profile.hotkey),
   )
@@ -83,41 +97,7 @@ export function HotkeysTab({
   }
   const issueCount = hotkeys.filter((binding) => profileIssue(binding)).length
 
-  useEffect(() => {
-    if (!capturingId) return
-
-    const handler = (e: KeyboardEvent) => {
-      e.preventDefault()
-      if (e.key === "Escape") {
-        setCapturingId(null)
-        return
-      }
-      if (["ControlLeft", "ControlRight", "AltLeft", "AltRight", "ShiftLeft", "ShiftRight", "MetaLeft", "MetaRight"].includes(e.code)) {
-        return
-      }
-      const parts: string[] = []
-      if (e.ctrlKey) parts.push("Control")
-      if (e.altKey) parts.push("Alt")
-      if (e.shiftKey) parts.push("Shift")
-      if (e.metaKey) parts.push("Meta")
-      parts.push(e.code)
-      const combo = parts.join("+")
-      if (emergencyHotkey && codeToShortcut(combo).toLowerCase() === codeToShortcut(emergencyHotkey).toLowerCase()) {
-        toast.error("Hotkey is reserved for emergency stop")
-        return
-      }
-      const dup = hotkeys.find((h) => h.id !== capturingId && codeToShortcut(h.hotkey).toLowerCase() === codeToShortcut(combo).toLowerCase())
-      if (dup) {
-        toast.error(`Hotkey already used by Hotkey ${hotkeys.indexOf(dup) + 1}`)
-        return
-      }
-      onUpdateHotkey(capturingId, combo)
-      setCapturingId(null)
-    }
-
-    window.addEventListener("keydown", handler)
-    return () => window.removeEventListener("keydown", handler)
-  }, [capturingId, onUpdateHotkey, hotkeys, emergencyHotkey])
+  const advancedOpen = showAdvanced ?? issueCount > 0
 
   const handleBrowse = async (bindingId: string) => {
     const path = await open({
@@ -156,11 +136,26 @@ export function HotkeysTab({
             {registrationStatus === "error"
               ? registrationError ?? "Windows rejected one or more shortcuts."
               : issueCount > 0
-                ? "Review the status shown on each profile."
+                ? "Review the status shown on each hotkey under Advanced."
                 : "Configured shortcuts are registered with Windows."}
           </AlertDescription>
         </Alert>
-        <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border">
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+        <ComboHotkeyList
+          hotkeys={hotkeys}
+          emergencyHotkey={emergencyHotkey}
+          currentFilePath={currentFilePath}
+          unavailablePaths={unavailablePaths}
+          onAssign={onAssignCombo}
+          onUnassign={onUnassignCombo}
+          folder={folder}
+        />
+        <Button variant="ghost" size="sm" className="shrink-0 justify-start" aria-expanded={advancedOpen} onClick={() => setShowAdvanced(!advancedOpen)}>
+          {advancedOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+          Advanced: run modes, cycling, and all hotkeys ({hotkeys.length})
+        </Button>
+        {advancedOpen && <>
+        <div className="shrink-0 rounded-lg border">
           {hotkeys.map((binding, index) => {
             const issue = profileIssue(binding)
             return (
@@ -180,12 +175,12 @@ export function HotkeysTab({
                   <span className="text-xs font-medium text-muted-foreground">Shortcut</span>
 
                 {capturingId === binding.id ? (
-                  <Button type="button" size="sm" variant="outline" className="h-8 justify-between border-primary text-primary" onClick={() => setCapturingId(null)}>
+                  <Button type="button" size="sm" variant="outline" className="h-8 justify-between border-primary text-primary" onClick={cancelCapture}>
                     <span className="animate-pulse">Press a shortcut…</span>
                     <span className="text-xs">Cancel</span>
                   </Button>
                 ) : (
-                  <Button type="button" size="sm" variant="outline" className="h-8 justify-between" onClick={() => setCapturingId(binding.id)}>
+                  <Button type="button" size="sm" variant="outline" className="h-8 justify-between" onClick={() => startCapture(binding.id)}>
                     {binding.hotkey ? <Kbd>{codeToLabel(binding.hotkey)}</Kbd> : <span className="text-muted-foreground">Not set</span>}
                     <Pencil className="size-3 text-muted-foreground" />
                   </Button>
@@ -405,12 +400,8 @@ export function HotkeysTab({
           <Plus className="size-3.5" />
           Add Hotkey
         </Button>
-
-        {hotkeys.length === 1 && !hotkeys[0].comboPath && (
-          <p className="text-xs text-muted-foreground">
-            Pick a combo file, then press the hotkey in-game to start.
-          </p>
-        )}
+        </>}
+        </div>
     </div>
   )
 }

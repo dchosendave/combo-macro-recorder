@@ -24,7 +24,7 @@ Use this checklist before a release or after changes to Windows integration, lay
 - [ ] Potions and Settings never show a horizontal scrollbar at minimum, default, or maximized window sizes.
 - [ ] Each Q/W/E/R option toggles exactly once from either its card surface or the switch itself, including keyboard activation.
 - [ ] Actions, inputs, menus, and dialogs use consistent soft rectangles; status badges, switches, and key chips remain pill-shaped.
-- [ ] List and Timeline show the same order and selection; Timeline remains read-only whether the List editor is locked or unlocked.
+- [ ] List and Timeline show the same order and selection; Timeline remains read-only while List view is always editable.
 - [ ] Turning Run skills off leaves the editor usable, preserves all steps, and excludes the Skills channel from playback.
 - [ ] The dense List header remains visible while scrolling; Type, Value, and Actions columns stay aligned without clipping.
 - [ ] The Skills list scrolls with the wheel, trackpad, and keyboard without showing a scrollbar track.
@@ -47,11 +47,16 @@ Use this checklist before a release or after changes to Windows integration, lay
 - [ ] Recording captures normal and rapid physical taps; follow [recorder-reliability.md](recorder-reliability.md).
 - [ ] Stopping converts timestamps into correctly ordered Delay and key steps.
 - [ ] Emergency stop during recording ends capture and leaves no stuck state.
+- [ ] Recording numpad digits and F13–F24 replays the same keys (numpad, not top-row digits).
+- [ ] Holding a key while recording starts does not add an orphan KeyUp step.
 
 ## Hotkeys and runner
 
-- [ ] The flat Hotkeys list numbers rows sequentially (`Hotkey 1`, `Hotkey 2`, …) and immediately shows status plus labeled Shortcut, Run mode, and Combo fields; reordering updates the visible numbers.
-- [ ] Every unlocked skill row drags from its non-interactive surface; inputs and action buttons edit or activate without starting a drag.
+- [ ] Set key on a combo row maps it as Toggle; releasing the key after assigning does not start the macro, and the next press does.
+- [ ] While setting a key, pressing another combo's hotkey names its owner and starts nothing; Escape, switching windows, and emergency stop cancel.
+- [ ] Assign hotkey in Skills works for a saved combo, saves an untitled combo first, and does nothing if that save is cancelled.
+- [ ] Under Advanced, the flat Hotkeys list numbers rows sequentially (`Hotkey 1`, `Hotkey 2`, …) and immediately shows status plus labeled Shortcut, Run mode, and Combo fields; reordering updates the visible numbers.
+- [ ] Every skill row drags from its non-interactive surface; inputs and action buttons edit or activate without starting a drag.
 - [ ] The game-process picker is wide enough to distinguish friendly names and executable names at the minimum window size.
 - [ ] Release Hold before file loading/start acknowledgement completes; the macro must remain stopped.
 - [ ] Switch profiles as focus auto-stop fires; an old monitor/event must not stop or hide the new run.
@@ -62,6 +67,10 @@ Use this checklist before a release or after changes to Windows integration, lay
 - [ ] Hold starts on press and stops on release; releasing an old profile does not stop a newer profile.
 - [ ] Start only ignores repeats; Stop only stops any current run.
 - [ ] Cycle wraps and skips unavailable files with a warning.
+- [ ] Edit an assigned combo file in a text editor; the next hotkey press runs the edited version. Deleting it reports a load error.
+- [ ] A rejected profile switch (for example, a combo with a Q/W/E/R overlap) leaves the old profile running, and its hotkey still stops it.
+- [ ] A skill combo with no delays repeats without lagging the desktop or game.
+- [ ] Stopping a run while physically holding a key that is not in the combo does not release that key.
 - [ ] Rapid start/stop/profile switching never mixes two combos.
 - [ ] Repeat N stops at the requested count.
 - [ ] Header stop outcomes correctly distinguish manual, emergency, Repeat complete, focus lost, profile switch, and start failure.
@@ -86,7 +95,7 @@ Use this checklist before a release or after changes to Windows integration, lay
 - [ ] Injected keys reach a normal game process.
 - [ ] When the game is elevated, behavior is correct after elevating the recorder too.
 - [ ] Hold-right-click releases on manual stop, Repeat-N, focus auto-stop, and normal app exit.
-- [ ] Auto-stop waits until the game has first been focused, ignores a transient loss, and stops after sustained loss.
+- [ ] Auto-stop sends nothing (Waiting for game) until the game has first been focused, ignores a transient loss, and stops after sustained loss.
 - [ ] Pause & resume: pressing Run in the editor sends nothing until the game is focused; Alt+Tab away pauses within ~0.1 s with no stuck keys or right-click; returning resumes; header/compact bar show Waiting for game and elapsed time freezes.
 - [ ] Pause & resume with a long skill delay or potion hold: switching away cuts the hold short and the cycle restarts cleanly on return.
 - [ ] With the game elevated and the app not, Settings shows the administrator warning and Run shows a warning toast; running both elevated clears it.

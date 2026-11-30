@@ -3,6 +3,7 @@ import type { MutableRefObject } from "react"
 import { act, renderHook } from "@testing-library/react"
 import { invokeMock, toastMock, fireTauriEvent } from "@/test/tauri-utils"
 import { useGlobalHotkeys } from "./use-global-hotkeys"
+import { CAPTURE_TAKEN_EVENT, useShortcutCapture } from "./use-shortcut-capture"
 import { codeToShortcut } from "@/shared/keycodes"
 import { exportComboToString } from "@/combo-file/combo-io"
 import { toRunnerInputs } from "@/runner/runner-inputs"
@@ -416,6 +417,88 @@ describe("useGlobalHotkeys", () => {
     })
     expect(startCombo).toHaveBeenCalledWith(toRunnerInputs(fresh))
     expect(startCombo).not.toHaveBeenCalledWith(toRunnerInputs(stale))
+  })
+
+  it("re-reads a cached combo whose file changed outside the app", async () => {
+    let stamp = "1:10"
+    let content = exportComboToString(COMBO_1)
+    invokeMock.mockImplementation((cmd) => {
+      if (cmd === "combo_file_stamp") return Promise.resolve(stamp)
+      if (cmd === "read_file") return Promise.resolve(content)
+      return Promise.resolve(undefined)
+    })
+    const { startCombo, ref } = renderHotkeys()
+    await act(async () => {}) // preload caches COMBO_1 with stamp 1:10
+
+    await act(async () => { await fireHotkey("p1") })
+    expect(startCombo).toHaveBeenLastCalledWith(toRunnerInputs(COMBO_1))
+
+    ref.current = null
+    stamp = "2:12"
+    content = exportComboToString(COMBO_2)
+    await act(async () => { await fireHotkey("p1") })
+    expect(startCombo).toHaveBeenLastCalledWith(toRunnerInputs(COMBO_2))
+  })
+
+  it("does not run a cached combo whose file was deleted", async () => {
+    let exists = true
+    invokeMock.mockImplementation((cmd) => {
+      if (cmd === "combo_file_stamp") return exists ? Promise.resolve("1:10") : Promise.reject(new Error("missing"))
+      if (cmd === "read_file") return exists ? Promise.resolve(exportComboToString(COMBO_1)) : Promise.reject(new Error("missing"))
+      return Promise.resolve(undefined)
+    })
+    const { startCombo } = renderHotkeys()
+    await act(async () => {})
+    exists = false
+    await act(async () => { await fireHotkey("p1") })
+    expect(startCombo).not.toHaveBeenCalled()
+    expect(toastMock.error).toHaveBeenCalledWith("Failed to load P1")
+  })
+
+  it("keeps the running profile when a switch is rejected", async () => {
+    invokeMock.mockImplementation((cmd) =>
+      cmd === "read_file" ? Promise.resolve(exportComboToString(COMBO_1)) : Promise.resolve(undefined),
+    )
+    const { startCombo, ref } = renderHotkeys()
+    startCombo.mockResolvedValue(false)
+    await act(async () => {})
+    ref.current = "other"
+
+    await act(async () => { await fireHotkey("p1") })
+    expect(startCombo).toHaveBeenCalledTimes(1)
+    expect(ref.current).toBe("other")
+  })
+
+  it("restores the running profile when a start-mode switch fails to load", async () => {
+    const profile = { ...PROFILE_P1, mode: "start" as const }
+    invokeMock.mockImplementation((cmd) =>
+      cmd === "read_file" ? Promise.reject(new Error("missing")) : Promise.resolve(undefined),
+    )
+    const { ref } = renderHotkeys({ hotkeys: [profile] })
+    await act(async () => {})
+    ref.current = "other"
+
+    await act(async () => { await fireHotkey("p1") })
+    expect(ref.current).toBe("other")
+  })
+
+  it("does not run a registered hotkey while a shortcut is being captured", async () => {
+    const { toggleRunning } = renderHotkeys()
+    await act(async () => {})
+    const taken = vi.fn()
+    window.addEventListener(CAPTURE_TAKEN_EVENT, taken)
+    const capture = renderHook(() => useShortcutCapture({
+      hotkeys: [PROFILE_P2], emergencyHotkey: "", ownerId: () => undefined, onCapture: vi.fn(),
+    }))
+    act(() => capture.result.current.start("x"))
+    await act(async () => { await fireHotkey("p2") })
+    expect(taken).toHaveBeenCalledTimes(1)
+    expect(toggleRunning).not.toHaveBeenCalled()
+
+    capture.unmount()
+    window.removeEventListener(CAPTURE_TAKEN_EVENT, taken)
+    await act(async () => { await fireHotkey("p2") })
+    expect(toggleRunning).toHaveBeenCalledTimes(1)
   })
 
   it("reports a load failure with the profile name", async () => {

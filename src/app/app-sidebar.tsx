@@ -20,11 +20,11 @@ export function AppNavigation({
 
   return (
     <nav className="flex shrink-0 items-center gap-1 border-b px-2 py-1" aria-label="Main navigation">
-      <Button className={itemClass} size="sm" variant={activeTab === "combo" && innerTab === "potions" ? "secondary" : "ghost"} onClick={() => onSelectInnerTab("potions")}>
-        <FlaskConical className="size-3.5" /> Potions
-      </Button>
       <Button className={itemClass} size="sm" variant={activeTab === "combo" && innerTab === "skills" ? "secondary" : "ghost"} onClick={() => onSelectInnerTab("skills")}>
         <HandFist className="size-3.5" /> Skills
+      </Button>
+      <Button className={itemClass} size="sm" variant={activeTab === "combo" && innerTab === "potions" ? "secondary" : "ghost"} onClick={() => onSelectInnerTab("potions")}>
+        <FlaskConical className="size-3.5" /> Potions
       </Button>
       <Button className={itemClass} size="sm" variant={activeTab === "profiles" ? "secondary" : "ghost"} onClick={() => onSelectTab("profiles")}>
         <Keyboard className="size-3.5" /> Hotkeys

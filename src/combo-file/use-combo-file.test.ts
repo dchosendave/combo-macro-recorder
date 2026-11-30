@@ -42,7 +42,7 @@ describe("useComboFile", () => {
     const deferred = Promise.withResolvers<void>()
     saveMock.mockResolvedValue(PATH)
     invokeMock.mockImplementation((command) => command === "save_file" ? deferred.promise : Promise.resolve(undefined))
-    let saving!: Promise<void>
+    let saving!: Promise<string | null>
     await act(async () => { saving = hook.result.current.saveFile() })
     await act(async () => { hook.result.current.requestNew(); await hook.result.current.saveFile() })
     expect(applyCombo).not.toHaveBeenCalled()

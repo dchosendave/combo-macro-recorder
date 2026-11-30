@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
 use enigo::Key;
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Runtime};
@@ -48,19 +49,10 @@ impl SkillConfig {
     }
 }
 
-/// Collects the injectable keys of every key step (keydown or keyup). Keys that
-/// fail to parse were never pressed, so they're excluded from release cleanup.
-fn step_keys(steps: &[SkillStep]) -> Vec<Key> {
-    let mut keys = Vec::new();
-    for step in steps {
-        if let SkillStep::KeyDown { key } | SkillStep::KeyUp { key } = step {
-            if let Some(key) = parse_key(key) {
-                keys.push(key);
-            }
-        }
-    }
-    keys
-}
+/// Shortest time one skills cycle may take. A step list with no (or only
+/// zero-ms) delays would otherwise loop as fast as SendInput accepts on a
+/// high-priority thread, flooding the game and starving the desktop.
+pub(crate) const MIN_CYCLE: Duration = Duration::from_millis(10);
 
 /// Skills loop: optionally holds right-click for the whole run, then executes the
 /// step list (delay/keydown/keyup) each cycle. Caps `macro-activation` near 60 Hz
@@ -101,8 +93,7 @@ fn run_skills_gated<R: Runtime>(
     let mut right_click_held = false;
     let active = || running.load(Ordering::SeqCst) && !paused.load(Ordering::SeqCst);
 
-    let mut guard =
-        KeyReleaseGuard::new(injector, step_keys(&config.steps), config.hold_right_click);
+    let mut guard = KeyReleaseGuard::new(injector);
 
     'run: while running.load(Ordering::SeqCst) {
         if paused.load(Ordering::SeqCst) {
@@ -114,6 +105,7 @@ fn run_skills_gated<R: Runtime>(
             wait_while_paused(&running, paused);
             continue;
         }
+        let cycle_started = Instant::now();
         if config.hold_right_click && !right_click_held {
             guard.press_right_click()?;
             right_click_held = true;
@@ -173,8 +165,11 @@ fn run_skills_gated<R: Runtime>(
             );
             return Ok(());
         }
+        if let Some(rest) = MIN_CYCLE.checked_sub(cycle_started.elapsed()) {
+            sleep_precise_while(rest.as_micros().div_ceil(1000).max(1) as u64, active);
+        }
     }
-    // guard drops here: releases right-click then all step keys
+    // guard drops here: releases right-click then any key still held
     Ok(())
 }
 
@@ -258,11 +253,7 @@ mod tests {
                 InjectedEvent::Release(Key::Space),
                 InjectedEvent::Press(Key::F1),
                 InjectedEvent::Release(Key::F1),
-                // cleanup releases every step key occurrence (one per step)
-                InjectedEvent::Release(Key::Space),
-                InjectedEvent::Release(Key::Space),
-                InjectedEvent::Release(Key::F1),
-                InjectedEvent::Release(Key::F1),
+                // nothing is still held, so cleanup sends no stray key-ups
             ]
         );
     }
@@ -296,8 +287,6 @@ mod tests {
             injector.log().lock().clone(),
             vec![
                 InjectedEvent::Press(Key::Unicode('1')),
-                InjectedEvent::Release(Key::Unicode('1')),
-                InjectedEvent::Release(Key::Unicode('1')),
                 InjectedEvent::Release(Key::Unicode('1')),
             ],
             "unparseable keys must be ignored and parseable ones must still run"
@@ -353,9 +342,8 @@ mod tests {
                 InjectedEvent::Press(Key::Unicode('1')),
                 InjectedEvent::Release(Key::Unicode('1')),
                 InjectedEvent::Press(Key::Unicode('2')),
+                // cleanup: right-click, then only the key still held
                 InjectedEvent::ReleaseRightClick,
-                InjectedEvent::Release(Key::Unicode('1')),
-                InjectedEvent::Release(Key::Unicode('1')),
                 InjectedEvent::Release(Key::Unicode('2')),
             ]
         );
@@ -396,12 +384,35 @@ mod tests {
         assert_eq!(
             events.last().unwrap(),
             &InjectedEvent::Release(Key::Unicode('1')),
-            "cleanup must release step keys last"
+            "cleanup must release the held step key last"
         );
         assert!(
             events.contains(&InjectedEvent::ReleaseRightClick),
             "held right-click must be released on cancellation"
         );
+    }
+
+    #[test]
+    fn zero_delay_cycles_are_throttled_to_the_minimum_cycle() {
+        let mut injector = MockInjector::default();
+        let running = Arc::new(AtomicBool::new(true));
+        let started = Instant::now();
+        run_skills(
+            SkillConfig::for_test(
+                vec![SkillStep::KeyDown { key: "1".into() }, SkillStep::KeyUp { key: "1".into() }],
+                false,
+                "count",
+                5,
+            ),
+            app_handle(),
+            running,
+            1,
+            &mut injector,
+        ).unwrap();
+        // Four inter-cycle gaps of at least MIN_CYCLE each (the last cycle
+        // finishes without waiting).
+        assert!(started.elapsed() >= MIN_CYCLE * 4 - Duration::from_millis(2), "took {:?}", started.elapsed());
+        assert_eq!(injector.log().lock().len(), 10);
     }
 
     #[test]
@@ -496,7 +507,7 @@ mod tests {
         };
         wait_for(2); // right-click + key 1 held during the long delay
         paused.store(true, Ordering::SeqCst);
-        wait_for(5); // pause cuts the delay and releases everything
+        wait_for(4); // pause cuts the delay and releases everything held
         std::thread::sleep(Duration::from_millis(30)); // nothing more while paused
         assert_eq!(
             log.lock().clone(),
@@ -505,13 +516,12 @@ mod tests {
                 InjectedEvent::Press(Key::Unicode('1')),
                 InjectedEvent::ReleaseRightClick,
                 InjectedEvent::Release(Key::Unicode('1')),
-                InjectedEvent::Release(Key::Unicode('1')),
             ]
         );
         paused.store(false, Ordering::SeqCst);
-        wait_for(7); // resume restarts from step 0 with right-click re-held
+        wait_for(6); // resume restarts from step 0 with right-click re-held
         assert_eq!(
-            log.lock()[5..7].to_vec(),
+            log.lock()[4..6].to_vec(),
             vec![InjectedEvent::PressRightClick, InjectedEvent::Press(Key::Unicode('1'))]
         );
         running.store(false, Ordering::SeqCst);

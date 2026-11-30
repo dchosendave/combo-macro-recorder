@@ -15,7 +15,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
 use focus::spawn_focus_monitor;
-pub use focus::{AutoStopConfig, FocusLossAction};
+pub use focus::AutoStopConfig;
 use injector::{EnigoInjector, KeyInjector};
 use potions::{spawn_potions, PotionConfig};
 pub(crate) use elevation::{input_access, InputAccess};
@@ -190,11 +190,12 @@ pub(crate) fn start_combo_inner<R: Runtime>(
     stop_channel(&state.potions);
     stop_channel(&state.skills);
 
-    // Pause mode starts paused: nothing is injected until the monitor has
-    // seen the game in front, so pressing Run inside this window (or starting
-    // from a hotkey while another app is focused) never types into it.
+    // A guarded run (stop or pause mode) starts paused: nothing is injected
+    // until the monitor has seen the game in front, so pressing Run inside
+    // this window (or starting from a hotkey while another app is focused)
+    // never types into it.
     let auto_stop = auto_stop.filter(|c| c.active());
-    let wait_for_game = auto_stop.as_ref().is_some_and(|c| c.on_focus_loss == FocusLossAction::Pause);
+    let wait_for_game = auto_stop.is_some() && (potions.is_some() || skills.is_some());
     state.paused.store(wait_for_game, Ordering::SeqCst);
 
     let has_channels = potions.is_some() || skills.is_some();
@@ -299,7 +300,8 @@ mod tests {
             let mut injector = MockInjector::default();
             let log = injector.log();
             run_worker(app.handle(), &running, 7, "skills", &mut injector, |injector| {
-                let _release = injector::KeyReleaseGuard::new(injector, vec![Key::Unicode('a')], false);
+                let mut release = injector::KeyReleaseGuard::new(injector);
+                release.press(Key::Unicode('a')).unwrap();
                 if panic { panic!("test worker panic"); }
                 Err("test injection error".into())
             });

@@ -9,3 +9,4 @@ ADRs preserve the reason behind consequential choices. They are append-only hist
 
 - [0005 - Profile execution and channel key ownership](0005-profile-execution-and-key-ownership.md)
 - [0006 - Pause on focus loss](0006-pause-on-focus-loss.md)
+- [0007 - Fail-closed runs and a minimum skill cycle](0007-fail-closed-runs.md)

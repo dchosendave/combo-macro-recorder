@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
-import { AlertTriangle, ArrowDown, ArrowUp, Circle, Clock, Copy, FolderOpen, GripVertical, Lock, LockOpen, Square, Trash2, Undo2, Redo2, Wand2 } from "lucide-react"
+import { AlertTriangle, ArrowDown, ArrowUp, Circle, Clock, Copy, FolderOpen, GripVertical, Square, Trash2, Undo2, Redo2, Wand2 } from "lucide-react"
 import { Switch } from "@/shared/components/ui/switch"
 import { Label } from "@/shared/components/ui/label"
 import { Input } from "@/shared/components/ui/input"
@@ -35,6 +35,7 @@ import {
 import { toast } from "sonner"
 import { type RepeatMode, type SkillStep, type StepLabelStyle } from "@/shared/types"
 import { parseCombo, parseJitbitFile } from "@/skills/parsers"
+import { AssignHotkeyButton, type AssignHotkeyProps } from "@/hotkeys/assign-hotkey-button"
 import { useRecorder } from "@/recorder/use-recorder"
 import { SkillKeyPicker } from "@/skills/skill-key-picker"
 import { analyzeSkillSteps } from "@/shared/skill-keys"
@@ -81,6 +82,7 @@ type SkillsTabProps = {
   hasComboFile?: boolean
   activeRunStepIndex?: number | null
   runnerActive?: boolean
+  assignHotkey?: AssignHotkeyProps
 }
 
 export function SkillsTab({
@@ -118,6 +120,7 @@ export function SkillsTab({
   hasComboFile,
   activeRunStepIndex = null,
   runnerActive = false,
+  assignHotkey,
 }: SkillsTabProps) {
   const [comboKeys, setComboKeys] = useState("")
   const [comboDelays, setComboDelays] = useState("")
@@ -125,7 +128,6 @@ export function SkillsTab({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [stepClipboard, setStepClipboard] = useState<SkillStep[]>([])
   const selectionAnchorRef = useRef<string | null>(null)
-  const [locked, setLocked] = useState(true)
   const [bulkDelay, setBulkDelay] = useState("10")
   const [editorView, setEditorView] = useState<"list" | "timeline">(
     () => localStorage.getItem("combo-macro-skill-editor-view") === "timeline" ? "timeline" : "list",
@@ -198,7 +200,6 @@ export function SkillsTab({
   }
 
   const selectStep = (id: string, modifiers: { toggle: boolean; range: boolean }) => {
-    if (locked) return
     if (modifiers.range && selectionAnchorRef.current) {
       const anchor = steps.findIndex((step) => step.id === selectionAnchorRef.current)
       const current = steps.findIndex((step) => step.id === id)
@@ -232,11 +233,11 @@ export function SkillsTab({
       ?.scrollIntoView({ block: "nearest", inline: "nearest" })
   }, [activeRunStepId, editorView])
 
-  // Discard selections that no longer exist, and clear selection when locked.
+  // Discard selections that no longer exist.
   useEffect(() => {
     const existing = new Set(steps.map((step) => step.id))
-    setSelectedIds((selected) => locked ? new Set() : new Set([...selected].filter((id) => existing.has(id))))
-  }, [locked, steps])
+    setSelectedIds((selected) => new Set([...selected].filter((id) => existing.has(id))))
+  }, [steps])
 
   const handleAddKeydown = () => {
     justAddedRef.current = true
@@ -257,7 +258,6 @@ export function SkillsTab({
   }
 
   const handleStepListKeyDown = (e: React.KeyboardEvent) => {
-    if (locked) return
     if (e.key === "Delete") {
       e.preventDefault()
       if (selectedIds.size === 0) return
@@ -290,18 +290,16 @@ export function SkillsTab({
       onRedo()
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
       e.preventDefault()
-      if (!locked) copySelection()
+      copySelection()
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "x") {
       e.preventDefault()
-      if (!locked) cutSelection()
+      cutSelection()
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
       e.preventDefault()
-      if (!locked) pasteClipboard()
+      pasteClipboard()
     } else if ((e.ctrlKey || e.metaKey) && e.key === "a") {
       e.preventDefault()
-      if (!locked) {
-        setSelectedIds(new Set(steps.map((step) => step.id)))
-      }
+      setSelectedIds(new Set(steps.map((step) => step.id)))
     }
   }
 
@@ -395,7 +393,7 @@ export function SkillsTab({
         </div>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden">
-            {/* Row 1: View, playback, actions, and lock */}
+            {/* Row 1: View, playback, and actions */}
             <div className="flex items-center gap-1.5">
               <Popover>
                 <PopoverTrigger render={<Button size="sm" variant="outline" className="h-7 text-xs">View · {editorView === "list" ? "List" : "Timeline"}</Button>} />
@@ -444,9 +442,11 @@ export function SkillsTab({
                 </PopoverContent>
               </Popover>
 
+              {assignHotkey && <AssignHotkeyButton {...assignHotkey} />}
+
               <div className="flex-1" />
 
-              {!locked && editorView === "list" && (
+              {editorView === "list" && (
                 <>
                   <Dialog open={comboOpen} onOpenChange={setComboOpen}>
                     <Tooltip>
@@ -518,7 +518,7 @@ export function SkillsTab({
                 </>
               )}
 
-              {!locked && editorView === "list" && (
+              {editorView === "list" && (
                 <>
                   <Tooltip>
                     <TooltipTrigger
@@ -557,30 +557,13 @@ export function SkillsTab({
                 </>
               )}
 
-              {editorView === "list" ? (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="size-8"
-                        aria-label={locked ? "Unlock editing" : "Lock editing"}
-                        onClick={() => setLocked((l) => !l)}
-                      >
-                        {locked ? <Lock className="size-3.5" /> : <LockOpen className="size-3.5" />}
-                      </Button>
-                    }
-                  />
-                  <TooltipContent>{locked ? "Unlock editing" : "Lock editing"}</TooltipContent>
-                </Tooltip>
-              ) : (
+              {editorView !== "list" && (
                 <span className="text-xs text-muted-foreground">Read-only</span>
               )}
             </div>
 
-            {/* Row 2: Add-step buttons (only when unlocked) */}
-            {!locked && editorView === "list" && (
+            {/* Row 2: Add-step buttons (List view) */}
+            {editorView === "list" && (
               <div className="flex items-center gap-1.5 animate-in fade-in-0 duration-200">
                 <Button
                   variant="outline"
@@ -649,7 +632,7 @@ export function SkillsTab({
               </div>
             )}
 
-            {!locked && editorView === "list" && (selectedIds.size > 0 || stepClipboard.length > 0) && (
+            {editorView === "list" && (selectedIds.size > 0 || stepClipboard.length > 0) && (
               <StepSelectionInspector
                 selectedCount={selectedIds.size}
                 selectedDelayCount={selectedDelayCount}
@@ -705,7 +688,7 @@ export function SkillsTab({
                         key={step.id}
                         data-step-row
                         data-step-id={step.id}
-                        draggable={!locked}
+                        draggable
                         onClick={(event) => {
                           selectStep(step.id, { toggle: event.ctrlKey || event.metaKey, range: event.shiftKey })
                           scrollRef.current?.focus()
@@ -725,7 +708,7 @@ export function SkillsTab({
                         onDragOver={(e) => handleRowDragOver(e, step.id)}
                         onDrop={(e) => handleRowDrop(e, step.id)}
                         onDragEnd={clearDrag}
-                        className={`grid h-7 grid-cols-[20px_64px_minmax(0,1fr)_104px] items-center border-b px-1 transition-colors last:border-b-0 ${locked ? "cursor-default" : "cursor-grab active:cursor-grabbing"} ${step.disabled ? "opacity-40" : ""} ${activeRunStepId === step.id ? "bg-emerald-500/10 ring-1 ring-inset ring-emerald-500" : ""} ${
+                        className={`grid h-7 grid-cols-[20px_64px_minmax(0,1fr)_104px] items-center border-b px-1 transition-colors last:border-b-0 cursor-grab active:cursor-grabbing ${step.disabled ? "opacity-40" : ""} ${activeRunStepId === step.id ? "bg-emerald-500/10 ring-1 ring-inset ring-emerald-500" : ""} ${
                           draggingId === step.id ? "scale-[0.99] opacity-60 shadow-md" : ""
                         } ${
                           dragOverId === step.id
@@ -742,9 +725,9 @@ export function SkillsTab({
                         <span
                           className="pointer-events-none flex items-center justify-center text-muted-foreground"
                           aria-label="Drag to reorder"
-                          title={locked ? undefined : "Drag anywhere on the row to reorder"}
+                          title="Drag anywhere on the row to reorder"
                         >
-                          {!locked && <GripVertical className="size-3" />}
+                          <GripVertical className="size-3" />
                         </span>
 
                         <span className={`text-xs font-medium ${step.type === "keydown" ? "text-blue-600 dark:text-blue-400" : step.type === "keyup" ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"}`}>
@@ -757,7 +740,6 @@ export function SkillsTab({
                             <Input
                               inputMode="numeric"
                               value={step.ms}
-                              readOnly={locked}
                               onClick={(e) => e.stopPropagation()}
                               onChange={(e) =>
                                 onUpdateStep(step.id, {
@@ -771,15 +753,13 @@ export function SkillsTab({
                           ) : (
                             <SkillKeyPicker
                               value={step.key}
-                              disabled={locked}
                               invalid={invalidStepIds.has(step.id)}
                               onChange={(key) => onUpdateStep(step.id, { key })}
                             />
                           )}
                         </div>
 
-                        {!locked && (
-                          <div className="flex justify-end">
+                        <div className="flex justify-end">
                             <Tooltip>
                               <TooltipTrigger
                                 render={
@@ -860,15 +840,12 @@ export function SkillsTab({
                               <TooltipContent>Remove (Del)</TooltipContent>
                             </Tooltip>
                           </div>
-                        )}
                       </div>
                   ))}
                 </div>
               ) : (
                 <p className="text-xs text-muted-foreground py-2">
-                  {locked
-                    ? "No steps configured. Unlock to add steps."
-                    : hasComboFile
+                  {hasComboFile
                       ? "No steps yet. Add KeyDown, KeyUp, or Delay steps above."
                       : "No steps yet. Record a combo, or open one from the top bar."}
                 </p>

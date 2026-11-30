@@ -125,8 +125,9 @@ pub(crate) fn spawn_focus_monitor<R: Runtime>(
     let _handle = spawn_focus_monitor_with(MonitorTiming::for_action(action), action, provider, gen, app);
 }
 
-/// Testable core of the monitor. Polls the provider; once the game has been
-/// observed focused at least once, a foreground loss persisting past the grace
+/// Testable core of the monitor. Polls the provider. A guarded run starts
+/// paused (see `start_combo_inner`); the first game sighting resumes it with
+/// `macro-paused {paused: false}`. Once the game has been observed focused, a foreground loss persisting past the grace
 /// period stops both channels and emits `macro-auto-stopped {reason:
 /// "focus-lost"}`. Exits without acting if the channels are already stopped or
 /// if `gen` no longer matches `state.monitor_gen` (a newer combo started).
@@ -175,6 +176,15 @@ pub(crate) fn spawn_focus_monitor_with<R: Runtime>(
 
             match provider.foreground_pid() {
                 Some(pid) if provider.is_game_process(pid) => {
+                    if !game_seen {
+                        // The run started paused; the first sighting releases it.
+                        if let Some(session_id) = set_paused_if_current(&state, gen, false) {
+                            let _ = app.emit(
+                                "macro-paused",
+                                serde_json::json!({ "sessionId": session_id, "paused": false }),
+                            );
+                        }
+                    }
                     game_seen = true;
                     lost_since = None;
                 }
@@ -191,7 +201,8 @@ pub(crate) fn spawn_focus_monitor_with<R: Runtime>(
                     }
                     Some(_) => {}
                 },
-                // Game not yet seen, or no foreground window (desktop) — run on.
+                // Game not yet seen (the run stays paused), or no foreground
+                // window (desktop) — keep the current state.
                 _ => lost_since = None,
             }
 
@@ -710,6 +721,42 @@ mod tests {
         stop_all_inner(&state);
         assert!(!state.paused.load(Ordering::SeqCst), "stop clears the pause flag");
         assert_eq!(&events.lock()[..3], &[false, true, false]);
+    }
+
+    #[test]
+    fn stop_mode_injects_nothing_until_the_game_is_first_focused() {
+        let mut state = AppState::default();
+        let (mock, log) = MockInjector::new_shared();
+        state.injector_factory = Arc::new(move || Box::new(MockInjector::with_log(mock.log())));
+
+        let app = build_app(state);
+        let handle = app.handle().clone();
+        let state = app.state::<AppState>();
+        let stop_config = AutoStopConfig { on_focus_loss: FocusLossAction::Stop, ..pause_config() };
+        let status = start_combo_inner(
+            Some(stop_config),
+            Some(PotionConfig::for_test(true, false, false, false, 2, "loop", 1)),
+            None,
+            &handle,
+            &state,
+        ).unwrap();
+        assert!(status.paused, "stop-mode runs also wait for the game");
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(running(&state));
+        assert!(log.lock().is_empty(), "nothing may be typed into another window");
+
+        let gen = state.monitor_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let provider = Arc::new(MockProvider::default());
+        provider.set_game([42]);
+        provider.set_foreground(Some(42));
+        let _monitor = spawn_focus_monitor_with(fast_timing(), FocusLossAction::Stop, provider, gen, &handle);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while log.lock().is_empty() {
+            assert!(Instant::now() < deadline, "the first game sighting must start injection");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!state.paused.load(Ordering::SeqCst));
+        stop_all_inner(&state);
     }
 
     #[test]

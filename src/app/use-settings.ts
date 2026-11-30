@@ -92,6 +92,7 @@ export function useSettings() {
     updateHotkeyBinding: hotkeysFeature.updateHotkeyBinding, updateHotkeyPath: hotkeysFeature.updateHotkeyPath,
     updateHotkeyMode: hotkeysFeature.updateHotkeyMode,
     updateHotkeyCyclePaths: hotkeysFeature.updateHotkeyCyclePaths,
+    assignComboHotkey: hotkeysFeature.assignComboHotkey, unassignComboHotkey: hotkeysFeature.unassignComboHotkey,
     moveHotkeyUp: hotkeysFeature.moveHotkeyUp, moveHotkeyDown: hotkeysFeature.moveHotkeyDown,
     applyCombo,
     // Global

@@ -2,7 +2,7 @@ mod commands;
 mod runner;
 
 use commands::files::{
-    list_combo_files, read_backup_file, read_file, read_jitbit_file, restore_backup_file, save_file,
+    combo_file_stamp, list_combo_files, read_backup_file, read_file, read_jitbit_file, restore_backup_file, save_file,
 };
 use commands::hotkeys::{set_hotkeys, HotkeyState};
 use commands::processes::{check_input_access, list_processes};
@@ -66,6 +66,7 @@ pub fn run() {
             get_runner_status,
             save_file,
             read_file,
+            combo_file_stamp,
             read_backup_file,
             restore_backup_file,
             read_jitbit_file,

@@ -4,6 +4,9 @@ import { toast } from "sonner"
 import { eventsToSteps, type RecordedEvent } from "./events-to-steps"
 import type { SkillStep } from "@/shared/types"
 
+/** `stop_recording` result; `truncated` means the native event cap was reached. */
+type RecordingResult = { events: RecordedEvent[]; truncated: boolean }
+
 export const RECORD_COUNTDOWN_KEY = "combo-macro-record-countdown"
 
 function savedCountdown(): number {
@@ -88,13 +91,14 @@ export function useRecorder(countdownSeconds = savedCountdown()) {
   const stopRecording = useCallback(async (): Promise<SkillStep[] | null> => {
     cancelCountdown()
     try {
-      const events = await enqueue(async () => {
-        const captured = await invoke<RecordedEvent[]>("stop_recording")
+      const { events, truncated } = await enqueue(async () => {
+        const captured = await invoke<RecordingResult>("stop_recording")
         activeRef.current = false
         busyRef.current = false
         return captured
       })
       if (mountedRef.current) setIsRecording(false)
+      if (truncated) toast.warning("Recording hit the event limit; later key presses were not captured")
       if (events.length === 0) {
         toast.error("No keys recorded")
         return null

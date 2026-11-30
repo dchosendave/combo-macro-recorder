@@ -157,6 +157,23 @@ pub fn read_file(path: String) -> Result<String, String> {
     read_text_limited(combo_path(&path)?, MAX_COMBO_BYTES)
 }
 
+/// Cheap change marker for a combo file (modification time + size), read
+/// from metadata only. The hotkey cache compares it on every press so an
+/// external edit or replacement is picked up without re-reading unchanged files.
+#[tauri::command]
+pub fn combo_file_stamp(path: String) -> Result<String, String> {
+    let metadata = fs::metadata(combo_path(&path)?).map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("Path is not a file".into());
+    }
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_nanos());
+    Ok(format!("{modified}:{}", metadata.len()))
+}
+
 #[tauri::command]
 pub fn read_backup_file(path: String) -> Result<String, String> {
     read_text_limited(&backup_path(combo_path(&path)?), MAX_COMBO_BYTES)
@@ -249,6 +266,19 @@ mod tests {
         let entries = list_combo_files(dir.path().to_string_lossy().into_owned()).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "combo.JSON");
+    }
+
+    #[test]
+    fn combo_file_stamp_changes_when_the_file_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("combo.json").to_string_lossy().into_owned();
+        assert!(combo_file_stamp(path.clone()).is_err(), "missing files have no stamp");
+        fs::write(&path, "{}").unwrap();
+        let first = combo_file_stamp(path.clone()).unwrap();
+        assert_eq!(combo_file_stamp(path.clone()).unwrap(), first, "unchanged files keep their stamp");
+        fs::write(&path, r#"{"version":4}"#).unwrap();
+        assert_ne!(combo_file_stamp(path.clone()).unwrap(), first, "a size change always changes the stamp");
+        assert!(combo_file_stamp(dir.path().join("x.exe").to_string_lossy().into_owned()).is_err());
     }
 
     #[test]

@@ -31,7 +31,7 @@ describe("useRecorder", () => {
 
   it("cancels a pending native start and ignores duplicate starts", async () => {
     const deferred = Promise.withResolvers<void>()
-    invokeMock.mockImplementation((command) => command === "start_recording" ? deferred.promise : Promise.resolve([]))
+    invokeMock.mockImplementation((command) => command === "start_recording" ? deferred.promise : Promise.resolve({ events: [], truncated: false }))
     const { result } = renderHook(() => useRecorder(0))
     let start!: Promise<void>
     await act(async () => { start = result.current.startRecording(); void result.current.startRecording() })
@@ -67,7 +67,7 @@ describe("useRecorder", () => {
 
   it("stopRecording converts recorded events into steps", async () => {
     const { result } = renderHook(() => useRecorder(0))
-    invokeMock.mockResolvedValueOnce(EVENTS as never)
+    invokeMock.mockResolvedValueOnce({ events: EVENTS, truncated: false } as never)
 
     let steps: SkillStep[] | null = null
     await act(async () => {
@@ -85,9 +85,22 @@ describe("useRecorder", () => {
     expect(result.current.isRecording).toBe(false)
   })
 
+  it("stopRecording warns when the native event cap truncated the capture", async () => {
+    const { result } = renderHook(() => useRecorder(0))
+    invokeMock.mockResolvedValueOnce({ events: EVENTS, truncated: true } as never)
+
+    let steps: SkillStep[] | null = null
+    await act(async () => {
+      steps = await result.current.stopRecording()
+    })
+
+    expect(steps).not.toBeNull()
+    expect(toastMock.warning).toHaveBeenCalledWith("Recording hit the event limit; later key presses were not captured")
+  })
+
   it("stopRecording with no events returns null and warns", async () => {
     const { result } = renderHook(() => useRecorder(0))
-    invokeMock.mockResolvedValueOnce([] as never)
+    invokeMock.mockResolvedValueOnce({ events: [], truncated: false } as never)
 
     let steps: SkillStep[] | null = null
     await act(async () => {

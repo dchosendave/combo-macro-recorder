@@ -131,41 +131,47 @@ export function useComboFile({ getCombo, applyCombo, onSave, onOpened, onOpenFai
     [],
   )
 
-  const saveFile = useCallback(async () => {
-    if (!beginOperation()) return
+  const saveFile = useCallback(async (): Promise<string | null> => {
+    if (!beginOperation()) return null
     try {
       const existing = currentFilePathRef.current
       if (existing) {
         await saveToPath(existing)
         toast.success("Saved")
-        return
+        return existing
       }
       const path = await save({
         defaultPath: "combo.json",
         filters: [{ name: "JSON", extensions: ["json"] }],
       })
-      if (!path) return
-      await saveToPath(withJsonExtension(path))
+      if (!path) return null
+      const target = withJsonExtension(path)
+      await saveToPath(target)
       toast.success("Saved")
+      return target
     } catch (e) {
       toast.error(`Save failed: ${e}`)
+      return null
     } finally {
       endOperation()
     }
   }, [saveToPath, beginOperation, endOperation])
 
-  const saveFileAs = useCallback(async () => {
-    if (!beginOperation()) return
+  const saveFileAs = useCallback(async (): Promise<string | null> => {
+    if (!beginOperation()) return null
     try {
       const path = await save({
         defaultPath: "combo.json",
         filters: [{ name: "JSON", extensions: ["json"] }],
       })
-      if (!path) return
-      await saveToPath(withJsonExtension(path))
+      if (!path) return null
+      const target = withJsonExtension(path)
+      await saveToPath(target)
       toast.success("Saved")
+      return target
     } catch (e) {
       toast.error(`Save failed: ${e}`)
+      return null
     } finally {
       endOperation()
     }
