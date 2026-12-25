@@ -18,31 +18,31 @@ Use this checklist before a release or after changes to Windows integration, lay
 
 ## Potions and skills editor
 
-- [ ] Minimum 700×560 window remains usable; resizing does not clip controls, card borders, or timeline ends.
+- [ ] Minimum 700×560 window remains usable; resizing does not clip controls or card borders.
 - [ ] The app shell never document-scrolls into blank space; only the macro list and intentionally overflowing tab content scroll.
 - [ ] Flat tab layouts have no clipped dividers or unintended nested borders at minimum and default window sizes.
+- [ ] Toasts appear as one small pill in the middle of the top bar; repeated saves show one "Saved", and the step list is never covered.
+- [ ] Every Settings row shows its name and description on the left and its control on the right, vertically centered.
 - [ ] Potions and Settings never show a horizontal scrollbar at minimum, default, or maximized window sizes.
 - [ ] Each Q/W/E/R option toggles exactly once from either its card surface or the switch itself, including keyboard activation.
 - [ ] Actions, inputs, menus, and dialogs use consistent soft rectangles; status badges, switches, and key chips remain pill-shaped.
-- [ ] List and Timeline show the same order and selection; Timeline remains read-only while List view is always editable.
-- [ ] Turning Run skills off leaves the editor usable, preserves all steps, and excludes the Skills channel from playback.
+- [ ] There is no Run skills switch; a combo with enabled KeyDown steps runs Skills, and one with no enabled steps runs Potions only. A file saved with Skills off now runs its steps.
 - [ ] The dense List header remains visible while scrolling; Type, Value, and Actions columns stay aligned without clipping.
 - [ ] The Skills list scrolls with the wheel, trackpad, and keyboard without showing a scrollbar track.
-- [ ] The View menu switches List/Timeline and text/icon labels without changing the saved choice unexpectedly.
+- [ ] The ⋯ menu switches KD/KU/DL and icon labels and keeps the choice after restart; Quick combo and Jitbit import open from it.
+- [ ] Selecting a step swaps the add-step row for the selection bar without moving the list; ✕ or Escape restores it.
 - [ ] Ctrl/Shift selection, Ctrl+A, Delete, Ctrl+D, block drag, and bulk delay operations work.
 - [ ] Dragging from the row body reorders one or multiple selected steps; inputs, key pickers, and action buttons do not accidentally start a drag.
 - [ ] Copy/cut/paste preserves order and assigns independent steps.
 - [ ] Disabled steps appear muted, persist after reopen, and do not run.
 - [ ] Disabling a matching KeyUp shows the unmatched-KeyDown warning.
-- [ ] Timeline reaches and fully displays its last step when horizontally scrolled.
-- [ ] Timeline start/active/end, zoom, Fit, and Follow controls work; Follow off does not pull the viewport during playback.
 - [ ] The Playback popover changes speed/repeat settings without resizing the editor; Reset returns to 1× and speed controls lock during a run.
 
 ## Recording
 
 - [ ] Leave Skills during capture, return, and record again; no orphan capture remains.
 - [ ] Emergency stop during the backend start acknowledgement prevents recording from becoming active afterward.
-- [ ] 3/5/10/custom countdowns start at the configured duration.
+- [ ] 3/5/10/custom countdowns start at the configured duration; Off starts capture immediately.
 - [ ] Escape, Cancel, and emergency stop cancel countdown without starting backend capture.
 - [ ] Recording captures normal and rapid physical taps; follow [recorder-reliability.md](recorder-reliability.md).
 - [ ] Stopping converts timestamps into correctly ordered Delay and key steps.
@@ -55,7 +55,9 @@ Use this checklist before a release or after changes to Windows integration, lay
 - [ ] Set key on a combo row maps it as Toggle; releasing the key after assigning does not start the macro, and the next press does.
 - [ ] While setting a key, pressing another combo's hotkey names its owner and starts nothing; Escape, switching windows, and emergency stop cancel.
 - [ ] Assign hotkey in Skills works for a saved combo, saves an untitled combo first, and does nothing if that save is cancelled.
-- [ ] Under Advanced, the flat Hotkeys list numbers rows sequentially (`Hotkey 1`, `Hotkey 2`, …) and immediately shows status plus labeled Shortcut, Run mode, and Combo fields; reordering updates the visible numbers.
+- [ ] The Hotkeys status is one small line; a combo without a key is not reported. The folder path shows as a monospace chip and truncates at 700 px.
+- [ ] Older Stop, Cycle, editor, and duplicate hotkeys appear as extra rows, still run, and can be cleared.
+- [ ] The compact bar names the running combo and its Stop key is one that really stops the run.
 - [ ] Every skill row drags from its non-interactive surface; inputs and action buttons edit or activate without starting a drag.
 - [ ] The game-process picker is wide enough to distinguish friendly names and executable names at the minimum window size.
 - [ ] Release Hold before file loading/start acknowledgement completes; the macro must remain stopped.
@@ -85,10 +87,11 @@ Use this checklist before a release or after changes to Windows integration, lay
 - [ ] Repeat enter/exit at 125%, 150%, and 200% scaling; the original physical window size must remain unchanged.
 - [ ] Confirm compact mode in every configured corner and `auto`.
 - [ ] Compact mode reports separate Potion and Skill cycle counts when either or both channels run.
-- [ ] Compact bar is always on top, square-cornered, and fully visible.
+- [ ] Compact bar is square-cornered and fully visible; it stays above other windows only when Always on top is on.
+- [ ] Starting from a hotkey while minimized keeps the app minimized; restoring it shows the editor at its previous size.
 - [ ] Expand Editor restores the window while playback continues.
-- [ ] Active enabled step highlights and auto-scrolls in List and Timeline.
-- [ ] Stopping clears progress and restores position, size, resize constraints, corner style, and prior always-on-top state.
+- [ ] Active enabled step highlights and auto-scrolls in the step list.
+- [ ] Stopping clears progress and restores position, size, resize constraints, corner style, and the saved always-on-top setting.
 
 ## Game integration
 

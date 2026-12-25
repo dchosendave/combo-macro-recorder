@@ -40,21 +40,18 @@ export function HelpDialog({ open, onOpenChange }: HelpDialogProps) {
           </AccordionItem>
 
           <AccordionItem value="record">
-            <AccordionTrigger>Recording with a countdown</AccordionTrigger>
+            <AccordionTrigger>Recording a combo</AccordionTrigger>
             <AccordionContent className="text-muted-foreground">
-              Use Record in the Skills editor to capture key presses and delays. The countdown gives
-              you time to focus the target window; its duration can be changed in Settings. Cancel
-              before capture if you are not ready.
+              Use Record in the Skills editor to capture key presses and delays. A countdown gives
+              you time to focus the game; set its length, or turn it off, in Settings. With it off,
+              click the game window to switch, since Alt+Tab records a Tab step. Cancel before
+              capture if you are not ready.
             </AccordionContent>
           </AccordionItem>
 
           <AccordionItem value="edit">
-            <AccordionTrigger>Editing the list and timeline</AccordionTrigger>
+            <AccordionTrigger>Editing steps</AccordionTrigger>
             <AccordionContent className="space-y-2 text-muted-foreground">
-              <p>
-                List view is best for precise step editing. Timeline view shows the timing and order
-                of the same steps; changing either view updates the same combo.
-              </p>
               <p>
                 Select a step normally, hold <Kbd>Ctrl</Kbd> to toggle individual steps, or hold{" "}
                 <Kbd>Shift</Kbd> to select a range. <Kbd>Ctrl+A</Kbd> selects every step. Selected
@@ -64,11 +61,10 @@ export function HelpDialog({ open, onOpenChange }: HelpDialogProps) {
           </AccordionItem>
 
           <AccordionItem value="hotkeys">
-            <AccordionTrigger>Hotkeys and run modes</AccordionTrigger>
+            <AccordionTrigger>Hotkeys</AccordionTrigger>
             <AccordionContent className="text-muted-foreground">
-              Assign a saved combo to a global shortcut in Hotkeys. Toggle alternates between start
-              and stop; Hold runs only while pressed; Start only and Stop only perform one action;
-              Cycle advances through an ordered list of combo files.
+              In Hotkeys, click Set key beside a combo and press a shortcut. Press it in-game to
+              start the combo and again to stop it. Hotkeys from earlier versions keep their run mode.
             </AccordionContent>
           </AccordionItem>
 

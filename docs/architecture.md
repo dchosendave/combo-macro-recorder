@@ -54,7 +54,8 @@ dragging, validation, and playback state are expressed as row highlights.
 Layout and step-label choices share a View popover. Playback speed and repeat
 settings live in a separate toolbar popover, and only the step list scrolls. Hotkeys
 lists combos with a one-click Set key (`combo-hotkey-list.tsx`, pure rules in
-`hotkey-mapping.ts`); full profile forms sit under Advanced. `use-shortcut-capture.ts`
+`hotkey-mapping.ts`); profiles without a combo row are
+listed after the combos so every registered shortcut stays visible. `use-shortcut-capture.ts`
 is shared with the Skills toolbar button and commits on key release. Settings uses two columns separated
 by dividers, followed by a full-width Safety section; its process picker displays
 friendly/window names above executable names.
@@ -216,13 +217,12 @@ teardown as a manual stop (exit compact, clear profile ref), and toasts the reas
 | `combo-macro-last-path` | Last opened/saved combo path (auto-load target) |
 | `combo-macro-auto-load` | `"false"` disables auto-loading the last combo on startup |
 | `combo-macro-combo-dir` | Combo folder used by the Hotkeys tab file picker |
-| `combo-macro-always-on-top` | `"true"` keeps the window always on top |
+| `combo-macro-always-on-top` | `"true"` keeps the editor and compact bar always on top |
 | `combo-macro-compact-corner` | Compact overlay corner: `auto`/`top-right`/`top-left`/`bottom-right`/`bottom-left` |
 | `combo-macro-recent-files` | `string[]` of recently opened/saved combo paths, most recent first, capped at 8 |
 | `combo-macro-auto-stop` | Auto-stop config `{enabled: boolean, gameProcess: string}` (Settings → Auto-stop) |
 | `combo-macro-emergency-hotkey` | Optional emergency-stop shortcut; absent means unset |
-| `combo-macro-record-countdown` | Recording countdown seconds (`1–60`, default `3`) |
-| `combo-macro-skill-editor-view` | Skills editor view: `list` or `timeline` |
+| `combo-macro-record-countdown` | Recording countdown seconds (`0` = off, up to `60`, default `3`) |
 
 ### Reliability and editor additions
 
@@ -237,9 +237,10 @@ teardown as a manual stop (exit compact, clear profile ref), and toasts the reas
 - The shared key vocabulary covers printable characters, navigation keys,
   F1–F24, and numpad keys. Unsupported keys block running; unmatched KeyDown
   steps remain runnable with a warning.
-- List and Timeline views share multi-selection, ordered copy/cut/paste, disabled
-  steps, and bulk delay editing. Timeline shows proportional delays, cumulative
-  timestamps, effective duration, and session-safe playback progress.
+- The step list supports multi-selection, ordered copy/cut/paste, disabled
+  steps, bulk delay editing, and session-safe playback progress. The former
+  read-only Timeline view was removed; a stale `combo-macro-skill-editor-view`
+  key is ignored.
 
 ## Combo file format
 
@@ -405,7 +406,7 @@ the command before switching and rejects overlapping channel keys. See
 - While a combo runs, the window resizes to 500×38 logical px outer size (~30px
   client area; min-size constraints cleared) and parks in the chosen screen corner.
 - `auto` corner = the corner matching the window center relative to the work-area center.
-- Transitions are serialized. Exit and partial-entry failure restore the previous physical size, position, topmost state, and min-size constraints, including at mixed DPI.
+- Transitions are serialized. Exit and partial-entry failure restore the previous physical size, position, and min-size constraints, including at mixed DPI. Topmost state always comes from the saved setting, in the bar and after restore. Entry is skipped while minimized because the window reports placeholder geometry.
 - Entering compact mode calls `set_hard_corners(true)` (square corners for the
   bar — Win11 DWM rounds undecorated windows by default); exiting restores the
   system default rounding. Both are fire-and-forget: cosmetic only.

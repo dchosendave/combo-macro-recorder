@@ -86,7 +86,8 @@ function normalizeSkillConfig(value: unknown): SkillConfig {
   const source = asRecord(value)
   const playbackSpeed = inputStringOr(source.playbackSpeed, "1")
   return {
-    enabled: booleanOr(source.enabled, defaults.enabled),
+    // Skills has no on/off switch any more: steps decide whether it runs.
+    enabled: true,
     holdRightClick: booleanOr(source.holdRightClick, defaults.holdRightClick),
     steps: normalizeSkillSteps(source.steps),
     labelStyle: labelStyleOr(source.labelStyle, defaults.labelStyle),

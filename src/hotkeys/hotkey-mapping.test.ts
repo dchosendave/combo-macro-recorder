@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
-  assignComboHotkey, findComboBinding, isBareTypingKey, listComboRows, shortcutConflict, unassignComboHotkey,
+  assignComboHotkey, describeHotkeyIssues, findComboBinding, listOtherBindings, isBareTypingKey, listComboRows, shortcutConflict, unassignComboHotkey,
 } from "./hotkey-mapping"
 import type { HotkeyBinding } from "@/shared/types"
 
@@ -41,10 +41,37 @@ describe("hotkey mapping", () => {
 
   it("names the owner of a taken shortcut and allows a profile its own", () => {
     expect(shortcutConflict([live, hold], "", "F6")).toBe("F6 is already used by a")
-    expect(shortcutConflict([live, hold], "", "F5")).toBe("F5 is already used by Hotkey 1")
+    expect(shortcutConflict([live, hold], "", "F5")).toBe("F5 is already used by Combo open in editor")
     expect(shortcutConflict([live, hold], "", "F6", "hold")).toBeNull()
     expect(shortcutConflict([live], "F9", "F9")).toBe("Hotkey is reserved for emergency stop")
     expect(shortcutConflict([{ ...live, hotkey: "" }], "", "F9")).toBeNull()
+  })
+
+  it("keeps every registered hotkey visible, even those without a combo row", () => {
+    const stop: HotkeyBinding = { ...live, id: "stop", hotkey: "", mode: "stop" }
+    const cycle: HotkeyBinding = { ...live, id: "cycle", hotkey: "F9", mode: "cycle", comboPaths: [A] }
+    const duplicate: HotkeyBinding = { ...hold, id: "dup", hotkey: "F10" }
+    const unsetDuplicate: HotkeyBinding = { ...hold, id: "dup2", hotkey: "" }
+    const emptyLive: HotkeyBinding = { ...live, id: "live2", hotkey: "" }
+    const all = [live, emptyLive, hold, duplicate, unsetDuplicate, stop, cycle]
+    expect(listOtherBindings(all).map((item) => item.id)).toEqual(["live", "dup", "stop", "cycle"])
+    for (const item of all.filter((binding) => binding.hotkey)) {
+      const visible = listOtherBindings(all).includes(item) || findComboBinding(all, item.comboPath) === item
+      expect(visible).toBe(true)
+    }
+    expect(listOtherBindings([hold])).toEqual([])
+  })
+
+  it("reports problems only for hotkeys that have a key", () => {
+    const unset: HotkeyBinding = { ...hold, hotkey: "" }
+    expect(describeHotkeyIssues([unset], "", [A])).toEqual([])
+    expect(describeHotkeyIssues([hold], "", [A])).toEqual(["a: file unavailable"])
+    expect(describeHotkeyIssues([hold], "F6", [])).toEqual(["a: key is used by emergency stop"])
+    expect(describeHotkeyIssues([live, { ...hold, hotkey: "F5" }], "", [])).toEqual(["a: duplicate key"])
+    const cycle: HotkeyBinding = { ...live, mode: "cycle", comboPaths: [] }
+    expect(describeHotkeyIssues([cycle], "", [])).toEqual(["Cycle combos: no combos to cycle"])
+    expect(describeHotkeyIssues([{ ...cycle, comboPaths: [A] }], "", [A])).toEqual(["Cycle combos: a file is unavailable"])
+    expect(describeHotkeyIssues([live, hold], "", [])).toEqual([])
   })
 
   it("flags only unmodified typing keys", () => {

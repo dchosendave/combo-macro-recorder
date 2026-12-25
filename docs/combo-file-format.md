@@ -50,7 +50,7 @@ Input-oriented numeric fields are stored as strings. `toRunnerInputs` converts a
 
 | Field | Meaning |
 | --- | --- |
-| `enabled` | Channel participates in Run when validation passes |
+| `enabled` | Ignored on import and always written `true` (older versions still read it). Skills runs whenever it has an enabled KeyDown step. |
 | `holdRightClick` | Hold right mouse button for the channel lifetime |
 | `labelStyle` | `abbreviation` or `icon` |
 | `repeatMode` / `repeatCount` | Same semantics as potions |

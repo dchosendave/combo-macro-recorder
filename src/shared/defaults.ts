@@ -23,7 +23,7 @@ export function defaultPotionConfig(): PotionConfig {
 
 export function defaultSkillConfig(): SkillConfig {
   return {
-    enabled: false,
+    enabled: true,
     holdRightClick: false,
     steps: [],
     labelStyle: "abbreviation",

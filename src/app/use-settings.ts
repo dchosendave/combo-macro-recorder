@@ -68,7 +68,6 @@ export function useSettings() {
     potionsDelayError: potions.potionsDelayError, potionsRepeatError: potions.potionsRepeatError,
     potionsCanRun: potions.potionsCanRun,
     // Skills
-    skillsEnabled: skills.skillsEnabled, setSkillsEnabled: skills.setSkillsEnabled,
     holdRightClick: skills.holdRightClick, setHoldRightClick: skills.setHoldRightClick,
     skillSteps: skills.skillSteps, setSkillSteps: skills.setSkillSteps,
     addSkillKeydown: skills.addSkillKeydown, addSkillKeyup: skills.addSkillKeyup, addSkillDelay: skills.addSkillDelay,

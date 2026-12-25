@@ -137,7 +137,7 @@ export function useComboFile({ getCombo, applyCombo, onSave, onOpened, onOpenFai
       const existing = currentFilePathRef.current
       if (existing) {
         await saveToPath(existing)
-        toast.success("Saved")
+        toast.success("Saved", { id: "saved" })
         return existing
       }
       const path = await save({
@@ -147,7 +147,7 @@ export function useComboFile({ getCombo, applyCombo, onSave, onOpened, onOpenFai
       if (!path) return null
       const target = withJsonExtension(path)
       await saveToPath(target)
-      toast.success("Saved")
+      toast.success("Saved", { id: "saved" })
       return target
     } catch (e) {
       toast.error(`Save failed: ${e}`)
@@ -167,7 +167,7 @@ export function useComboFile({ getCombo, applyCombo, onSave, onOpened, onOpenFai
       if (!path) return null
       const target = withJsonExtension(path)
       await saveToPath(target)
-      toast.success("Saved")
+      toast.success("Saved", { id: "saved" })
       return target
     } catch (e) {
       toast.error(`Save failed: ${e}`)

@@ -87,7 +87,7 @@ describe("useSkillSettings", () => {
   it("persisted exposes the current state shape", () => {
     const { result } = renderHook(() => useSkillSettings(defaultSkillConfig()))
     expect(result.current.persisted).toEqual({
-      enabled: false,
+      enabled: true,
       holdRightClick: false,
       steps: [],
       labelStyle: "abbreviation",
@@ -100,8 +100,6 @@ describe("useSkillSettings", () => {
     const { result } = renderHook(() => useSkillSettings(defaultSkillConfig()))
     expect(result.current.skillsCanRun).toBe(false)
     act(() => result.current.addSkillKeydown())
-    expect(result.current.skillsCanRun).toBe(false)
-    act(() => result.current.setSkillsEnabled(true))
     expect(result.current.skillsCanRun).toBe(false)
     const step = result.current.skillSteps[0]
     act(() => result.current.updateSkillStep(step.id, { key: "Space" }))

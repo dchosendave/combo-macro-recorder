@@ -9,9 +9,10 @@ type RecordingResult = { events: RecordedEvent[]; truncated: boolean }
 
 export const RECORD_COUNTDOWN_KEY = "combo-macro-record-countdown"
 
-function savedCountdown(): number {
+/** Seconds before recording starts; 0 (Off) starts it immediately. */
+export function loadRecordCountdown(): number {
   const value = Number(localStorage.getItem(RECORD_COUNTDOWN_KEY) ?? "3")
-  return Number.isFinite(value) ? Math.min(60, Math.max(1, Math.round(value))) : 3
+  return Number.isFinite(value) ? Math.min(60, Math.max(0, Math.round(value))) : 3
 }
 
 // The native recorder is a singleton. Preserve command order across tab remounts.
@@ -22,7 +23,7 @@ function enqueue<T>(operation: () => Promise<T>): Promise<T> {
   return result
 }
 
-export function useRecorder(countdownSeconds = savedCountdown()) {
+export function useRecorder(countdownSeconds = loadRecordCountdown()) {
   const [isRecording, setIsRecording] = useState(false)
   const [countdown, setCountdown] = useState<number | null>(null)
   const tokenRef = useRef(0)

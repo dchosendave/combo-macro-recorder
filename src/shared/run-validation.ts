@@ -82,7 +82,8 @@ export function derivePotionRun(p: PotionConfig): PotionRunDerivation {
 
 /**
  * Derives skills run eligibility + backend config.
- * Rules: runs if `enabled && ≥1 keydown step &&` no repeat error.
+ * Rules: runs if it has ≥1 enabled keydown step and no key, delay, or repeat
+ * error. The stored `enabled` flag is ignored: Skills runs whenever it has steps.
  * Delay steps clamp to ≥0 ms; repeat counts clamp to `[MIN_REPEAT, MAX_REPEAT]`.
  */
 export function deriveSkillRun(s: SkillConfig): SkillRunDerivation {
@@ -108,7 +109,7 @@ export function deriveSkillRun(s: SkillConfig): SkillRunDerivation {
   }
 
   return {
-    canRun: s.enabled && enabledSteps.some((step) => step.type === "keydown") && !repeatError && !keyError && !delayError,
+    canRun: enabledSteps.some((step) => step.type === "keydown") && !repeatError && !keyError && !delayError,
     delayError,
     repeatError,
     keyError,
@@ -136,7 +137,6 @@ export type RunBlockerInput = {
   potionsDelayError: boolean
   potionsRepeatError: boolean
   potionsConfig: PotionsRunConfig
-  skillsEnabled: boolean
   skillsCanRun: boolean
   skillsKeyError: boolean
   skillsDelayError: boolean
@@ -153,17 +153,13 @@ export function describeRunBlocker(s: RunBlockerInput): string | null {
     }
   }
   if (s.potionsCanRun || s.skillsCanRun) return null
-  if (!s.potionsEnabled && !s.skillsEnabled) return "Turn on Potions or Skills to run"
   if (s.potionsEnabled) {
     if (!Object.values(s.potionsConfig.keys).some(Boolean)) return "Potions: select at least one key"
     if (s.potionsDelayError) return `Potions: hold delay must be ${MIN_DELAY}–${MAX_DELAY} ms`
     if (s.potionsRepeatError) return `Potions: repeat count must be ${MIN_REPEAT}–${MAX_REPEAT}`
   }
-  if (s.skillsEnabled) {
-    if (s.skillsKeyError) return "Skills: a step has a missing or unsupported key"
-    if (s.skillsDelayError) return "Skills: a delay is invalid or longer than one day"
-    if (s.skillsRepeatError) return `Skills: repeat count must be ${MIN_REPEAT}–${MAX_REPEAT}`
-    return "Skills: add at least one enabled KeyDown step"
-  }
-  return "Nothing to run"
+  if (s.skillsKeyError) return "Skills: a step has a missing or unsupported key"
+  if (s.skillsDelayError) return "Skills: a delay is invalid or longer than one day"
+  if (s.skillsRepeatError) return `Skills: repeat count must be ${MIN_REPEAT}–${MAX_REPEAT}`
+  return "Add a KeyDown step to Skills or turn on Potions to run"
 }

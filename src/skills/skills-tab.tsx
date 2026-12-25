@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
-import { AlertTriangle, ArrowDown, ArrowUp, Circle, Clock, Copy, FolderOpen, GripVertical, Square, Trash2, Undo2, Redo2, Wand2 } from "lucide-react"
+import { AlertTriangle, ArrowDown, ArrowUp, Circle, ClipboardPaste, Clock, Copy, FileInput, GripVertical, MoreHorizontal, Square, Tags, Trash2, Undo2, Redo2, Wand2 } from "lucide-react"
 import { Switch } from "@/shared/components/ui/switch"
 import { Label } from "@/shared/components/ui/label"
 import { Input } from "@/shared/components/ui/input"
@@ -30,8 +30,14 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/shared/components/ui/dialog"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/shared/components/ui/dropdown-menu"
 import { toast } from "sonner"
 import { type RepeatMode, type SkillStep, type StepLabelStyle } from "@/shared/types"
 import { parseCombo, parseJitbitFile } from "@/skills/parsers"
@@ -41,14 +47,11 @@ import { SkillKeyPicker } from "@/skills/skill-key-picker"
 import { analyzeSkillSteps } from "@/shared/skill-keys"
 import { Alert, AlertDescription, AlertTitle } from "@/shared/components/ui/alert"
 import { adjustSelectedDelays, copySelectedSteps, duplicateSelectedSteps, pasteSkillSteps, reorderSelectedSteps, setSelectedStepsDisabled } from "@/skills/step-selection"
-import { SkillTimeline } from "@/skills/skill-timeline"
 import { StepSelectionInspector } from "@/skills/step-selection-inspector"
 import { normalizePlaybackSpeed } from "@/shared/run-validation"
 import { Popover, PopoverContent, PopoverTrigger } from "@/shared/components/ui/popover"
 
 type SkillsTabProps = {
-  enabled: boolean
-  setEnabled: (value: boolean) => void
   steps: SkillStep[]
   onSetSteps: (steps: SkillStep[]) => void
   onAddKeydown: () => void
@@ -86,8 +89,6 @@ type SkillsTabProps = {
 }
 
 export function SkillsTab({
-  enabled,
-  setEnabled,
   steps,
   onSetSteps,
   onAddKeydown,
@@ -129,9 +130,6 @@ export function SkillsTab({
   const [stepClipboard, setStepClipboard] = useState<SkillStep[]>([])
   const selectionAnchorRef = useRef<string | null>(null)
   const [bulkDelay, setBulkDelay] = useState("10")
-  const [editorView, setEditorView] = useState<"list" | "timeline">(
-    () => localStorage.getItem("combo-macro-skill-editor-view") === "timeline" ? "timeline" : "list",
-  )
   const [showClearConfirm, setShowClearConfirm] = useState(false)
 
   const [draggingId, setDraggingId] = useState<string | null>(null)
@@ -227,11 +225,11 @@ export function SkillsTab({
   }, [steps.length])
 
   useEffect(() => {
-    if (!activeRunStepId || editorView !== "list") return
+    if (!activeRunStepId) return
     scrollRef.current
       ?.querySelector<HTMLElement>(`[data-step-id="${activeRunStepId}"]`)
       ?.scrollIntoView({ block: "nearest", inline: "nearest" })
-  }, [activeRunStepId, editorView])
+  }, [activeRunStepId])
 
   // Discard selections that no longer exist.
   useEffect(() => {
@@ -276,7 +274,6 @@ export function SkillsTab({
   }
 
   const handleGlobalKeyDown = (e: React.KeyboardEvent) => {
-    if (editorView !== "list") return
     const target = e.target as HTMLElement
     const isEditable = target instanceof HTMLInputElement
       || target instanceof HTMLTextAreaElement
@@ -300,6 +297,8 @@ export function SkillsTab({
     } else if ((e.ctrlKey || e.metaKey) && e.key === "a") {
       e.preventDefault()
       setSelectedIds(new Set(steps.map((step) => step.id)))
+    } else if (e.key === "Escape" && selectedIds.size > 0) {
+      setSelectedIds(new Set())
     }
   }
 
@@ -382,52 +381,12 @@ export function SkillsTab({
   return (
     <div className="flex h-full min-w-0 w-full flex-col overflow-hidden p-2" onKeyDown={handleGlobalKeyDown} tabIndex={0}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden text-[13px] [&_button]:text-[13px] [&_input]:text-[13px] [&_label]:text-[13px]">
-        <div className="flex shrink-0 items-center gap-5">
-          <label className="flex items-center gap-2 text-sm" htmlFor="enable-skills">
-            Run skills <Switch id="enable-skills" checked={enabled} onCheckedChange={setEnabled} />
-          </label>
-          <label className="flex items-center gap-2 text-sm" htmlFor="hold-right-click">
-            Hold right-click <Switch id="hold-right-click" checked={holdRightClick} onCheckedChange={setHoldRightClick} />
-          </label>
-          {!enabled && <span className="text-xs text-muted-foreground">Excluded from playback</span>}
-        </div>
-
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden">
-            {/* Row 1: View, playback, and actions */}
-            <div className="flex items-center gap-1.5">
-              <Popover>
-                <PopoverTrigger render={<Button size="sm" variant="outline" className="h-7 text-xs">View · {editorView === "list" ? "List" : "Timeline"}</Button>} />
-                <PopoverContent align="start" className="w-56 gap-3 p-3">
-                  <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">Layout</Label>
-                    <div className="grid grid-cols-2 gap-1">
-                      {(["list", "timeline"] as const).map((view) => (
-                        <Button
-                          key={view}
-                          type="button"
-                          size="xs"
-                          variant={editorView === view ? "secondary" : "ghost"}
-                          aria-pressed={editorView === view}
-                          onClick={() => {
-                            setEditorView(view)
-                            localStorage.setItem("combo-macro-skill-editor-view", view)
-                          }}
-                        >
-                          {view === "list" ? "List" : "Timeline"}
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">Step labels</Label>
-                    <div className="grid grid-cols-2 gap-1">
-                      <Button type="button" size="xs" variant={labelStyle === "abbreviation" ? "secondary" : "ghost"} aria-pressed={labelStyle === "abbreviation"} onClick={() => setLabelStyle("abbreviation")}>KD / KU / DL</Button>
-                      <Button type="button" size="xs" variant={labelStyle === "icon" ? "secondary" : "ghost"} aria-pressed={labelStyle === "icon"} onClick={() => setLabelStyle("icon")}>↓ / ↑ / ⏱</Button>
-                    </div>
-                  </div>
-                </PopoverContent>
-              </Popover>
-
+            {/* Row 1: how this combo runs */}
+            <div className="flex h-8 shrink-0 items-center gap-1.5">
+              <label className="mr-1.5 flex items-center gap-2 text-sm" htmlFor="hold-right-click">
+                Hold right-click <Switch id="hold-right-click" checked={holdRightClick} onCheckedChange={setHoldRightClick} />
+              </label>
               <Popover>
                 <PopoverTrigger render={<Button size="sm" variant="outline" className="h-7 text-xs">Playback · {repeatMode === "loop" ? "Loop" : `${repeatCount || 0}×`} · {effectivePlaybackSpeed.toFixed(2).replace(/\.00$/, "").replace(/(\.\d)0$/, "$1")}×</Button>} />
                 <PopoverContent align="start" className="w-80 gap-3 rounded-xl p-3">
@@ -446,193 +405,44 @@ export function SkillsTab({
 
               <div className="flex-1" />
 
-              {editorView === "list" && (
-                <>
-                  <Dialog open={comboOpen} onOpenChange={setComboOpen}>
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <DialogTrigger
-                            render={
-                              <Button size="icon" variant="ghost" className="size-8 animate-in fade-in-0 duration-200" aria-label="Quick combo">
-                                <Wand2 className="size-3.5" />
-                              </Button>
-                            }
-                          />
-                        }
-                      />
-                      <TooltipContent>Quick combo generator</TooltipContent>
-                    </Tooltip>
-                    <DialogContent>
-                      <DialogHeader>
-                        <DialogTitle>Quick Combo Generator</DialogTitle>
-                        <DialogDescription>
-                          Enter keys and delays to auto-generate a keydown/delay/keyup sequence.
-                        </DialogDescription>
-                      </DialogHeader>
-                      <div className="flex flex-col gap-3">
-                        <div className="flex flex-col gap-1.5">
-                          <Label className="text-xs">Keys (comma-separated)</Label>
-                          <Input
-                            value={comboKeys}
-                            onChange={(e) => setComboKeys(e.target.value)}
-                            placeholder="1,2,3"
-                          />
-                        </div>
-                        <div className="flex flex-col gap-1.5">
-                          <Label className="text-xs">Delays (comma-separated)</Label>
-                          <Input
-                            value={comboDelays}
-                            onChange={(e) => setComboDelays(e.target.value)}
-                            placeholder="85,45,60,150"
-                          />
-                          <p className="text-xs text-muted-foreground">
-                            For 3 keys like "1,2,3", "85,45,60,150" means: 85ms after key 1, 45ms after key 2, 60ms before releasing, 150ms rest after the cycle.
-                          </p>
-                        </div>
-                      </div>
-                      <DialogFooter>
-                        <Button size="sm" onClick={handleComboGenerate}>
-                          Generate
-                        </Button>
-                      </DialogFooter>
-                    </DialogContent>
-                  </Dialog>
-
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="size-8 animate-in fade-in-0 duration-200"
-                          aria-label="Import from Jitbit"
-                          onClick={() => handleJitbitFileImport()}
-                        >
-                          <FolderOpen className="size-3.5" />
-                        </Button>
-                      }
-                    />
-                    <TooltipContent>Import from Jitbit (.mcr file)</TooltipContent>
-                  </Tooltip>
-                </>
-              )}
-
-              {editorView === "list" && (
-                <>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="size-8 animate-in fade-in-0 duration-200"
-                          disabled={!canUndo}
-                          aria-label="Undo (Ctrl+Z)"
-                          onClick={onUndo}
-                        >
-                          <Undo2 className="size-3.5" />
-                        </Button>
-                      }
-                    />
-                    <TooltipContent>Undo (Ctrl+Z)</TooltipContent>
-                  </Tooltip>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="size-8 animate-in fade-in-0 duration-200"
-                          disabled={!canRedo}
-                          aria-label="Redo (Ctrl+Shift+Z)"
-                          onClick={onRedo}
-                        >
-                          <Redo2 className="size-3.5" />
-                        </Button>
-                      }
-                    />
-                    <TooltipContent>Redo (Ctrl+Shift+Z)</TooltipContent>
-                  </Tooltip>
-                </>
-              )}
-
-              {editorView !== "list" && (
-                <span className="text-xs text-muted-foreground">Read-only</span>
-              )}
+              <Button
+                variant={isRecording || countdown !== null ? "destructive" : "outline"}
+                size="sm"
+                className="h-8 gap-1"
+                onClick={async () => {
+                  if (countdown !== null) {
+                    cancelCountdown()
+                  } else if (isRecording) {
+                    const steps = await stopRecording()
+                    if (steps && onRecordedSteps) {
+                      onRecordedSteps(steps)
+                    }
+                  } else {
+                    startRecording()
+                  }
+                }}
+              >
+                {countdown !== null ? (
+                  <>
+                    <Square className="size-3" />
+                    Cancel {countdown}
+                  </>
+                ) : isRecording ? (
+                  <>
+                    <Square className="size-3" />
+                    Stop
+                  </>
+                ) : (
+                  <>
+                    <Circle className="size-3 fill-current text-red-500" />
+                    Record
+                  </>
+                )}
+              </Button>
             </div>
 
-            {/* Row 2: Add-step buttons (List view) */}
-            {editorView === "list" && (
-              <div className="flex items-center gap-1.5 animate-in fade-in-0 duration-200">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleAddKeydown}
-                  className="gap-1"
-                >
-                  <ArrowDown className="size-3" />
-                  KeyDown
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleAddKeyup}
-                  className="gap-1"
-                >
-                  <ArrowUp className="size-3" />
-                  KeyUp
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleAddDelay}
-                  className="gap-1"
-                >
-                  <Clock className="size-3" />
-                  Delay
-                </Button>
-
-                <div className="flex-1" />
-
-                <Button
-                  variant={isRecording || countdown !== null ? "destructive" : "outline"}
-                  size="sm"
-                  onClick={async () => {
-                    if (countdown !== null) {
-                      cancelCountdown()
-                    } else if (isRecording) {
-                      const steps = await stopRecording()
-                      if (steps && onRecordedSteps) {
-                        onRecordedSteps(steps)
-                      }
-                    } else {
-                      startRecording()
-                    }
-                  }}
-                  className="gap-1"
-                >
-                  {countdown !== null ? (
-                    <>
-                      <Square className="size-3" />
-                      Cancel {countdown}
-                    </>
-                  ) : isRecording ? (
-                    <>
-                      <Square className="size-3" />
-                      Stop
-                    </>
-                  ) : (
-                    <>
-                      <Circle className="size-3 fill-current text-red-500" />
-                      Record
-                    </>
-                  )}
-                </Button>
-              </div>
-            )}
-
-            {editorView === "list" && (selectedIds.size > 0 || stepClipboard.length > 0) && (
+            {/* Row 2: edit the step list; selection actions replace it in place */}
+            {selectedIds.size > 0 ? (
               <StepSelectionInspector
                 selectedCount={selectedIds.size}
                 selectedDelayCount={selectedDelayCount}
@@ -647,8 +457,102 @@ export function SkillsTab({
                 onToggleDisabled={toggleSelectionDisabled}
                 onDelete={deleteSelection}
                 onAdjustDelay={applyBulkDelay}
+                onClear={() => setSelectedIds(new Set())}
               />
+            ) : (
+              <div className="flex h-8 shrink-0 items-center gap-1.5">
+                <Button variant="outline" size="sm" onClick={handleAddKeydown} className="h-8 gap-1">
+                  <ArrowDown className="size-3" />
+                  KeyDown
+                </Button>
+                <Button variant="outline" size="sm" onClick={handleAddKeyup} className="h-8 gap-1">
+                  <ArrowUp className="size-3" />
+                  KeyUp
+                </Button>
+                <Button variant="outline" size="sm" onClick={handleAddDelay} className="h-8 gap-1">
+                  <Clock className="size-3" />
+                  Delay
+                </Button>
+                {stepClipboard.length > 0 && (
+                  <Button variant="ghost" size="sm" onClick={pasteClipboard} className="h-8 gap-1">
+                    <ClipboardPaste className="size-3" />
+                    Paste {stepClipboard.length}
+                  </Button>
+                )}
+
+                <div className="flex-1" />
+
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button size="icon" variant="ghost" className="size-8" disabled={!canUndo} aria-label="Undo (Ctrl+Z)" onClick={onUndo}>
+                        <Undo2 className="size-3.5" />
+                      </Button>
+                    }
+                  />
+                  <TooltipContent>Undo (Ctrl+Z)</TooltipContent>
+                </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button size="icon" variant="ghost" className="size-8" disabled={!canRedo} aria-label="Redo (Ctrl+Shift+Z)" onClick={onRedo}>
+                        <Redo2 className="size-3.5" />
+                      </Button>
+                    }
+                  />
+                  <TooltipContent>Redo (Ctrl+Shift+Z)</TooltipContent>
+                </Tooltip>
+                <DropdownMenu>
+                  <DropdownMenuTrigger render={<Button size="icon" variant="ghost" className="size-8" aria-label="More step tools"><MoreHorizontal className="size-4" /></Button>} />
+                  <DropdownMenuContent align="end" className="w-60">
+                    {/* Opened after the menu finishes closing, or its focus return dismisses the dialog. */}
+                    <DropdownMenuItem onClick={() => { setTimeout(() => setComboOpen(true), 0) }}><Wand2 /> Quick combo…</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => handleJitbitFileImport()}><FileInput /> Import from Jitbit (.mcr)…</DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onClick={() => setLabelStyle(labelStyle === "icon" ? "abbreviation" : "icon")}>
+                      <Tags /> Labels: {labelStyle === "icon" ? "show KD / KU / DL" : "show ↓ / ↑ / ⏱"}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
             )}
+
+            <Dialog open={comboOpen} onOpenChange={setComboOpen}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Quick Combo Generator</DialogTitle>
+                <DialogDescription>
+                  Enter keys and delays to auto-generate a keydown/delay/keyup sequence.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <Label className="text-xs">Keys (comma-separated)</Label>
+                  <Input
+                    value={comboKeys}
+                    onChange={(e) => setComboKeys(e.target.value)}
+                    placeholder="1,2,3"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label className="text-xs">Delays (comma-separated)</Label>
+                  <Input
+                    value={comboDelays}
+                    onChange={(e) => setComboDelays(e.target.value)}
+                    placeholder="85,45,60,150"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    For 3 keys like "1,2,3", "85,45,60,150" means: 85ms after key 1, 45ms after key 2, 60ms before releasing, 150ms rest after the cycle.
+                  </p>
+                </div>
+              </div>
+              <DialogFooter>
+                <Button size="sm" onClick={handleComboGenerate}>
+                  Generate
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+            </Dialog>
 
             {delayError && <p role="alert" className="text-xs text-destructive">Delays must be whole milliseconds from 0 to one day after playback speed is applied.</p>}
             {keyError && (
@@ -668,7 +572,6 @@ export function SkillsTab({
               </Alert>
             )}
 
-            {editorView === "list" ? (
             <div
               ref={scrollRef}
               className="scrollbar-hidden flex-1 min-h-0 overflow-y-auto scroll-smooth rounded-md border"
@@ -851,13 +754,6 @@ export function SkillsTab({
                 </p>
               )}
             </div>
-            ) : (
-              <SkillTimeline
-                steps={steps}
-                activeStepId={activeRunStepId}
-                playbackSpeed={playbackSpeed}
-              />
-            )}
 
         </div>
       </div>

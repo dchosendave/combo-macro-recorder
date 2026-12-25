@@ -90,6 +90,13 @@ export function clearRecentFiles() {
   localStorage.removeItem(RECENT_FILES_KEY)
 }
 
+export const ALWAYS_ON_TOP_KEY = "combo-macro-always-on-top"
+
+/** The only source of truth for topmost state, in both the editor and the compact bar. */
+export function loadAlwaysOnTop(): boolean {
+  return localStorage.getItem(ALWAYS_ON_TOP_KEY) === "true"
+}
+
 export const TUTORIAL_SEEN_KEY = "combo-macro-tutorial-seen"
 
 /** Whether the first-run tutorial has been dismissed at least once. Absent or corrupt values count as not seen. */

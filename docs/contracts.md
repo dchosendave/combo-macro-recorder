@@ -105,8 +105,7 @@ Shared conversion rejects malformed numeric inputs; Rust validates supported key
 | `combo-macro-recent-files` | JSON string array, maximum eight |
 | `combo-macro-auto-stop` | `{enabled,gameProcess,onFocusLoss}`; missing or unknown `onFocusLoss` loads as `"stop"` |
 | `combo-macro-emergency-hotkey` | optional shortcut; absence means unset |
-| `combo-macro-record-countdown` | integer seconds from 1–60, default 3 |
-| `combo-macro-skill-editor-view` | `list` or `timeline` |
+| `combo-macro-record-countdown` | integer seconds from 0–60 (0 = off), default 3 |
 | `combo-macro-tutorial-seen` | `"1"` after dismissing the welcome dialog |
 
 Hotkey preferences normalize field types, repair duplicate/missing IDs, filter cycle paths, and retain a fallback binding. Recent paths are filtered, deduplicated, and capped. New profiles start unbound; canonical duplicate shortcuts are rejected before native registration. Registration changes are serialized and roll back successful additions and removals on failure; rollback errors are surfaced.

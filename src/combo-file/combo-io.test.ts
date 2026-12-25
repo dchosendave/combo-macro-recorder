@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest"
 import { exportComboToString, importComboFromString } from "./combo-io"
 import { defaultPotionConfig, defaultSkillConfig } from "@/shared/defaults"
+import { deriveSkillRun } from "@/shared/run-validation"
 import type { CurrentCombo } from "@/shared/types"
 
 function sampleCombo(): CurrentCombo {
@@ -121,6 +122,14 @@ describe("importComboFromString", () => {
       repeatCount: "3",
       playbackSpeed: "1.5",
     })
+  })
+
+  it("imports Skills as on even when an older file turned it off", () => {
+    const steps = [{ type: "keydown", key: "Q" }, { type: "keyup", key: "Q" }]
+    const combo = importComboFromString(JSON.stringify({ version: 4, skills: { enabled: false, steps } }))
+    expect(combo.skills.enabled).toBe(true)
+    expect(deriveSkillRun(combo.skills).canRun).toBe(true)
+    expect(deriveSkillRun({ ...combo.skills, enabled: false }).canRun).toBe(true)
   })
 
   it.each([

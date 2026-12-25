@@ -29,11 +29,9 @@ The picker exposes letters, numbers, common keys, and F1–F12. Imported and pre
 
 Unsupported or empty keys block Run. A KeyDown without a later matching KeyUp shows a warning but remains runnable because intentional holds are valid.
 
-The Skills editor is always available. **Run skills** only includes or excludes the configured channel from playback; turning it off never hides or deletes its steps.
+Skills runs whenever it has at least one enabled KeyDown step; there is no separate on/off switch. To run potions only, clear the steps or disable them.
 
-### List and Timeline views
-
-List view is the step editor. Timeline view is a read-only visualization of cumulative timing and proportional delay blocks; switch back to List view to add, select, reorder, or change steps.
+### Editing steps
 
 - Click selects one step.
 - Ctrl-click toggles individual steps.
@@ -46,11 +44,11 @@ List view is the step editor. Timeline view is a read-only visualization of cumu
 
 Drag anywhere on a row's non-interactive surface to reorder it. Inputs, key pickers, and action buttons remain reserved for editing. Dragging one row in a multi-selection moves the selected rows together.
 
-List view uses a dense command grid with fixed Type, Value, and Actions columns. The header stays visible while the rows scroll; key and delay values remain editable inline. The compact **View** menu switches between List and Timeline and chooses text or icon step labels.
+The step list is a dense grid with fixed Type, Value, and Actions columns. The header stays visible while the rows scroll; key and delay values remain editable inline.
 
-The compact selection bar opens an inspector where you can duplicate, copy, cut, paste, delete, enable/disable, or adjust selected delays. Pasted and duplicated steps receive new identities.
+Two rows sit above the list. The first sets how the combo runs: Hold right-click, Playback (repeat and speed), Assign hotkey, and Record. The second edits the list: add KeyDown, KeyUp, or Delay, Paste when steps are copied, Undo, Redo, and a **⋯** menu with Quick combo, Import from Jitbit, and the label style (KD / KU / DL or ↓ / ↑ / ⏱).
 
-Timeline controls jump to the start, active step, or end; zoom in/out; or fit the whole cycle. **Follow** keeps the active playback step visible. Turn Follow off while inspecting another part of a running timeline. The green playhead marks the currently executing enabled step.
+While steps are selected, the second row turns into a selection bar with Inspect, Duplicate, Delete, and a clear button (or press Escape). Inspect opens a panel where you can also copy, cut, paste, enable/disable, or adjust selected delays. Pasted and duplicated steps receive new identities.
 
 Disabled steps stay in the file and editor but are skipped during validation, duration calculation, and playback. Disabling a release may create the existing unmatched-KeyDown warning.
 
@@ -60,7 +58,7 @@ Open **Playback** in the Skills toolbar to change speed, repeat mode, or repeat 
 
 ### Recording
 
-Record captures supported keyboard transitions system-wide. Before capture, the configurable countdown gives time to focus the game. Settings offers 3, 5, 10, or a custom 1–60 seconds. Escape, Cancel, or the emergency-stop shortcut cancels a pending countdown.
+Record captures supported keyboard transitions system-wide. Before capture, the configurable countdown gives time to focus the game. Settings offers Off, 3, 5, 10, or a custom 1–60 seconds. With Off, capture starts as soon as you click Record; switch by clicking the game window, because Alt+Tab records a Tab step. Escape, Cancel, or the emergency-stop shortcut cancels a pending countdown.
 
 Stopping recording converts timestamp differences into Delay steps. Modifier keys such as Shift, Ctrl, and Alt are intentionally not recorded. Numpad keys and F1–F24 are recorded and replay as themselves. A very long recording stops capturing new presses after 20,000 events and shows a warning; every captured press keeps its release.
 
@@ -76,7 +74,7 @@ The Hotkeys tab lists every combo in your combo folder, plus the open combo and 
 
 To map a combo, click **Set key** beside it and press a shortcut; it is assigned as Toggle when you release the key. Escape cancels. The X clears it. While setting a key, existing hotkeys do not start macros, and a taken key names its current owner. You can also use **Assign hotkey** in the Skills toolbar for the open combo; an untitled combo is saved first. A hotkey always runs the last saved version. Letters, digits, Space, and Enter without a modifier show a warning because Windows no longer passes them to the game while assigned.
 
-**Advanced** holds every hotkey with its full settings. Each has a shortcut, run mode, and combo-file assignment:
+New mappings use Toggle. Hotkeys set up in earlier versions keep their run mode, and any without a combo of their own (Stop, Cycle, the combo open in the editor, or a second key for one combo) appear as extra rows. Their key can be changed or cleared; their mode and cycle list can no longer be edited. The modes are:
 
 - **Toggle** — start when stopped; stop when running.
 - **Hold** — run while the shortcut is held; releasing stops only that profile’s run.
@@ -84,11 +82,11 @@ To map a combo, click **Set key** beside it and press a shortcut; it is assigned
 - **Stop only** — stops the current macro.
 - **Cycle** — advances through an ordered list of combo files and wraps.
 
-Cycle mode skips unavailable files and warns. Under Advanced, hotkeys appear in one flat, divided list rather than separate cards; rows are numbered `Hotkey 1`, `Hotkey 2`, and so on, and show readiness, shortcut, run mode, and combo assignment without requiring selection. Shortcut editing checks profile and emergency-stop conflicts. The Hotkeys page reports registration progress/failure, conflicts, unavailable assigned files, and each profile's readiness. New profiles start without a shortcut. Numpad shortcuts remain distinct from top-row digits. Saved combos are re-read when their file changes, so edits made outside the app apply on the next press; a deleted file reports a load error. If a switch is rejected, the running profile keeps running and its hotkey still stops it.
+Cycle mode skips unavailable files and warns. A one-line status reports registration progress or failure, key conflicts, and unavailable files. A combo without a key is not a problem. Numpad shortcuts remain distinct from top-row digits. Saved combos are re-read when their file changes, so edits made outside the app apply on the next press; a deleted file reports a load error. If a switch is rejected, the running profile keeps running and its hotkey still stops it.
 
 ## Running and stopping
 
-Run validates the enabled channels and waits for backend confirmation. The window then enters a compact always-on-top bar, which reports potion and skill cycles separately because the channels run independently. Use its Expand Editor button to keep playback running while viewing the active List or Timeline step. Progress highlighting is visual-only and does not alter playback timing.
+Run validates the enabled channels and waits for backend confirmation. The window then enters a compact bar, which follows the Always on top setting and reports potion and skill cycles separately because the channels run independently. Use its Expand Editor button to keep playback running while viewing the active step. Progress highlighting is visual-only and does not alter playback timing.
 
 Stop from the compact bar, the configured hotkey mode, the main header, or the optional emergency-stop shortcut. Emergency stop is intentionally unset until configured in Settings. Once set, it stops playback natively even if the editor window is busy or unresponsive.
 
@@ -117,8 +115,8 @@ Settings contains:
 
 - Compact-overlay corner.
 - Auto-load last combo.
-- Always on top.
-- Recording countdown.
+- Always on top, for both the editor and the compact running bar. When off, the game can cover the bar; stop with a hotkey or emergency stop. A run started while the app is minimized leaves it minimized.
+- Recording countdown (Off, or 3–60 seconds).
 - Emergency-stop shortcut.
 - Guard game focus, its game process, and the focus-loss action (stop or pause & resume).
 - Combo directory used by file pickers.

@@ -11,6 +11,13 @@ export const comboName = (path: string) => (path.split(/[\\/]/).pop() ?? path).r
 const isDirect = (binding: HotkeyBinding) =>
   binding.mode !== "stop" && binding.mode !== "cycle" && !!binding.comboPath
 
+/** What a profile does, in words; profiles have no user-visible number. */
+export function bindingLabel(binding: HotkeyBinding): string {
+  if (binding.mode === "stop") return "Stop macro"
+  if (binding.mode === "cycle") return "Cycle combos"
+  return binding.comboPath ? comboName(binding.comboPath) : "Combo open in editor"
+}
+
 /** The profile that runs this combo directly (not Stop/Cycle); one with a shortcut wins. */
 export function findComboBinding(hotkeys: HotkeyBinding[], path: string): HotkeyBinding | undefined {
   const matches = hotkeys.filter((binding) => isDirect(binding) && sameComboPath(binding.comboPath, path))
@@ -27,10 +34,8 @@ export function shortcutConflict(
   excludeId?: string,
 ): string | null {
   if (emergencyHotkey && sameShortcut(emergencyHotkey, shortcut)) return "Hotkey is reserved for emergency stop"
-  const index = hotkeys.findIndex((item) => item.id !== excludeId && item.hotkey && sameShortcut(item.hotkey, shortcut))
-  if (index < 0) return null
-  const owner = hotkeys[index]
-  return `${codeToLabel(shortcut)} is already used by ${isDirect(owner) ? comboName(owner.comboPath) : `Hotkey ${index + 1}`}`
+  const owner = hotkeys.find((item) => item.id !== excludeId && item.hotkey && sameShortcut(item.hotkey, shortcut))
+  return owner ? `${codeToLabel(shortcut)} is already used by ${bindingLabel(owner)}` : null
 }
 
 /** Keys games use and macros inject; a global shortcut on one takes it from the game. */
@@ -74,4 +79,36 @@ export function listComboRows(
   if (currentPath) add(currentPath, false)
   for (const item of hotkeys) if (isDirect(item)) add(item.comboPath, false)
   return rows
+}
+
+/**
+ * Profiles that no combo row shows: Stop, Cycle, the live-editor hotkey, and
+ * extra shortcuts for one combo. They are still registered with Windows, so
+ * they must stay visible and clearable.
+ */
+export function listOtherBindings(hotkeys: HotkeyBinding[]): HotkeyBinding[] {
+  return hotkeys.filter((item) => isDirect(item)
+    ? item.hotkey !== "" && findComboBinding(hotkeys, item.comboPath) !== item
+    : item.hotkey !== "" || item.mode === "stop" || item.mode === "cycle"
+      || item === hotkeys.find((other) => !isDirect(other) && other.mode !== "stop" && other.mode !== "cycle"))
+}
+
+/** Problems with hotkeys that have a shortcut; a combo without one is simply unmapped. */
+export function describeHotkeyIssues(
+  hotkeys: HotkeyBinding[],
+  emergencyHotkey: string,
+  unavailablePaths: string[],
+): string[] {
+  const mapped = hotkeys.filter((item) => item.hotkey)
+  return mapped.flatMap((item, index) => {
+    const label = bindingLabel(item)
+    if (emergencyHotkey && sameShortcut(item.hotkey, emergencyHotkey)) return [`${label}: key is used by emergency stop`]
+    if (mapped.slice(0, index).some((other) => sameShortcut(other.hotkey, item.hotkey))) return [`${label}: duplicate key`]
+    if (item.mode === "cycle") {
+      const paths = item.comboPaths ?? []
+      if (paths.length === 0) return [`${label}: no combos to cycle`]
+      return paths.some((path) => unavailablePaths.includes(path)) ? [`${label}: a file is unavailable`] : []
+    }
+    return isDirect(item) && unavailablePaths.includes(item.comboPath) ? [`${label}: file unavailable`] : []
+  })
 }

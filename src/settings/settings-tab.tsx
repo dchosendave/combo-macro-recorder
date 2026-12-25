@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { open } from "@tauri-apps/plugin-dialog"
 import { FolderOpen, RefreshCw, ShieldAlert, X } from "lucide-react"
@@ -32,10 +32,13 @@ import { useComboFiles } from "@/combo-file/use-combo-files"
 import { useRunningProcesses } from "@/settings/use-running-processes"
 import { BLOCKED_INPUT_MESSAGE, useInputAccess } from "@/settings/use-input-access"
 import { codeToLabel, codeToShortcut } from "@/shared/keycodes"
+import { bindingLabel } from "@/hotkeys/hotkey-mapping"
+import { ALWAYS_ON_TOP_KEY, loadAlwaysOnTop } from "@/shared/persistence"
 import type { AutoStopConfig, CompactCorner, HotkeyBinding } from "@/shared/types"
-import { RECORD_COUNTDOWN_KEY } from "@/recorder/use-recorder"
+import { RECORD_COUNTDOWN_KEY, loadRecordCountdown } from "@/recorder/use-recorder"
 
 const COMBO_DIR_KEY = "combo-macro-combo-dir"
+const COUNTDOWN_PRESETS = ["0", "3", "5", "10"]
 const CORNER_LABELS: Record<CompactCorner, string> = {
   auto: "Auto (nearest)",
   "top-right": "Top-right",
@@ -57,19 +60,15 @@ type SettingsTabProps = {
 /** App-level preferences: always-on-top, startup auto-load, the combo files directory (shared with the top-bar file switcher), and the compact overlay corner. */
 export function SettingsTab({ compactCorner, onSetCompactCorner, autoStop, onSetAutoStop, emergencyHotkey, onSetEmergencyHotkey, profileHotkeys }: SettingsTabProps) {
   const [capturingEmergency, setCapturingEmergency] = useState(false)
-  const [recordCountdown, setRecordCountdown] = useState(() => {
-    const saved = Number(localStorage.getItem(RECORD_COUNTDOWN_KEY) ?? "3")
-    return String(Number.isFinite(saved) ? Math.min(60, Math.max(1, Math.round(saved))) : 3)
-  })
-  const countdownPreset = ["3", "5", "10"].includes(recordCountdown) ? recordCountdown : "custom"
-  const updateRecordCountdown = (value: string) => {
-    const seconds = String(Math.min(60, Math.max(1, Number(value) || 1)))
+  const [recordCountdown, setRecordCountdown] = useState(() => String(loadRecordCountdown()))
+  const countdownPreset = COUNTDOWN_PRESETS.includes(recordCountdown) ? recordCountdown : "custom"
+  /** Presets may pick 0 (Off); a custom value is 1–60 seconds. */
+  const updateRecordCountdown = (value: string, min = 1) => {
+    const seconds = String(Math.min(60, Math.max(min, Math.round(Number(value)) || 0)))
     setRecordCountdown(seconds)
     localStorage.setItem(RECORD_COUNTDOWN_KEY, seconds)
   }
-  const [alwaysOnTop, setAlwaysOnTop] = useState(() => {
-    return localStorage.getItem("combo-macro-always-on-top") === "true"
-  })
+  const [alwaysOnTop, setAlwaysOnTop] = useState(loadAlwaysOnTop)
   const [autoLoad, setAutoLoad] = useState(() => {
     return localStorage.getItem("combo-macro-auto-load") !== "false"
   })
@@ -98,7 +97,7 @@ export function SettingsTab({ compactCorner, onSetCompactCorner, autoStop, onSet
       const shortcut = parts.join("+")
       const duplicate = profileHotkeys.find((profile) => codeToShortcut(profile.hotkey).toLowerCase() === codeToShortcut(shortcut).toLowerCase())
       if (duplicate) {
-        toast.error(`Hotkey already used by "${duplicate.name}"`)
+        toast.error(`Hotkey already used by ${bindingLabel(duplicate)}`)
         return
       }
       onSetEmergencyHotkey(shortcut)
@@ -125,7 +124,7 @@ export function SettingsTab({ compactCorner, onSetCompactCorner, autoStop, onSet
     try {
       await getCurrentWindow().setAlwaysOnTop(v)
       setAlwaysOnTop(v)
-      localStorage.setItem("combo-macro-always-on-top", String(v))
+      localStorage.setItem(ALWAYS_ON_TOP_KEY, String(v))
     } catch (error) {
       toast.error(`Always on top failed: ${error}`)
     }
@@ -145,80 +144,35 @@ export function SettingsTab({ compactCorner, onSetCompactCorner, autoStop, onSet
     }
   }
 
+  const focusLossNote = autoStop.onFocusLoss === "pause"
+    ? "Pauses when you switch away, resumes when you return."
+    : "Stops if another window stays in front for about a second."
+  const countdownNote = recordCountdown === "0"
+    ? "Starts at once. Click the game to switch; Alt+Tab records a Tab step."
+    : "Time to switch to the game window."
+
   return (
     <div className="grid h-full min-h-0 min-w-0 grid-cols-2 content-start overflow-x-hidden overflow-y-auto p-2 text-[13px] [&_label]:text-[13px]">
-        <section className="flex min-w-0 flex-col gap-2 pr-4">
-        <h2 className="text-[13px] font-semibold">Window &amp; files</h2>
-
-        <div className="flex items-center justify-between gap-4">
-          <Label htmlFor="always-on-top" className="font-normal">
-            Always on top
-          </Label>
-          <Switch
-            id="always-on-top"
-            checked={alwaysOnTop}
-            onCheckedChange={toggleAlwaysOnTop}
-          />
-        </div>
-
-        <div className="flex items-center justify-between gap-4">
-          <Label htmlFor="auto-load-last" className="font-normal">
-            Auto-load last combo on startup
-          </Label>
-          <Switch
-            id="auto-load-last"
-            checked={autoLoad}
-            onCheckedChange={toggleAutoLoad}
-          />
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <Label className="font-normal">
-            Combo files directory
-          </Label>
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
-              {comboDir || "Not set"}
-            </span>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    size="icon"
-                    variant="outline"
-                    className="size-6 shrink-0"
-                    aria-label="Select directory"
-                    onClick={handleSetComboDir}
-                  >
-                    <FolderOpen className="size-3.5" />
-                  </Button>
-                }
-              />
-              <TooltipContent>Select directory</TooltipContent>
-            </Tooltip>
-            {comboDir && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="size-6 shrink-0"
-                      aria-label="Refresh file list"
-                      onClick={() => refreshComboFiles()}
-                    >
-                      <RefreshCw className="size-3.5" />
-                    </Button>
-                  }
-                />
-                <TooltipContent>Refresh</TooltipContent>
-              </Tooltip>
-            )}
+      <section className="flex min-w-0 flex-col gap-3 pr-4">
+        <SectionTitle>Window &amp; files</SectionTitle>
+        <SettingRow id="always-on-top" label="Always on top" description="Keep the app above other windows.">
+          <Switch id="always-on-top" checked={alwaysOnTop} onCheckedChange={toggleAlwaysOnTop} />
+        </SettingRow>
+        <SettingRow id="auto-load-last" label="Auto-load last combo" description="Reopen the last combo on startup.">
+          <Switch id="auto-load-last" checked={autoLoad} onCheckedChange={toggleAutoLoad} />
+        </SettingRow>
+        <SettingRow
+          label="Combo folder"
+          description={comboDir
+            ? <code className="block truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground" title={comboDir}>{comboDir}</code>
+            : "Not set"}
+        >
+          <div className="flex items-center gap-1">
+            <IconButton label="Choose folder" onClick={handleSetComboDir}><FolderOpen className="size-3.5" /></IconButton>
+            {comboDir && <IconButton label="Refresh file list" onClick={() => refreshComboFiles()}><RefreshCw className="size-3.5" /></IconButton>}
           </div>
-        </div>
-
-        <div className="flex items-center justify-between gap-4">
-          <Label className="font-normal">Snap compact to</Label>
+        </SettingRow>
+        <SettingRow label="Snap compact bar to" description="Corner the compact bar moves to.">
           <Select value={compactCorner} onValueChange={(v) => onSetCompactCorner(v as CompactCorner)}>
             <SelectTrigger size="sm" className="w-[150px]" aria-label="Snap compact to">
               <SelectValue>{(value: CompactCorner) => CORNER_LABELS[value] ?? value}</SelectValue>
@@ -231,29 +185,57 @@ export function SettingsTab({ compactCorner, onSetCompactCorner, autoStop, onSet
               <SelectItem value="bottom-left">Bottom-left</SelectItem>
             </SelectContent>
           </Select>
-        </div>
+        </SettingRow>
 
-        </section>
-
-        <section className="flex min-w-0 flex-col gap-2 border-l pl-4">
-        <h2 className="text-[13px] font-semibold">Automation</h2>
-
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <Label htmlFor="auto-stop" className="font-normal">
-              Guard game focus
-            </Label>
-            <p className="text-[11px] leading-4 text-muted-foreground">Never send keys to other windows.</p>
+        <SectionTitle divided>Recording</SectionTitle>
+        <SettingRow label="Recording countdown" description={countdownNote}>
+          <div className="flex items-center gap-1.5">
+            {countdownPreset === "custom" && (
+              <div className="flex items-center gap-1">
+                <Input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={recordCountdown}
+                  onChange={(event) => updateRecordCountdown(event.target.value)}
+                  className="h-8 w-14"
+                  aria-label="Custom recording countdown seconds"
+                />
+                <span className="text-xs text-muted-foreground">sec</span>
+              </div>
+            )}
+            <Select value={countdownPreset} onValueChange={(value) => {
+              if (!value) return
+              if (value !== "custom") updateRecordCountdown(value, 0)
+              else if (COUNTDOWN_PRESETS.includes(recordCountdown)) updateRecordCountdown("4")
+            }}>
+              <SelectTrigger size="sm" className="w-28" aria-label="Recording countdown">
+                <SelectValue>{(value: string) => value === "custom" ? "Custom" : value === "0" ? "Off" : `${value} sec`}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="0">Off</SelectItem>
+                <SelectItem value="3">3 sec</SelectItem>
+                <SelectItem value="5">5 sec</SelectItem>
+                <SelectItem value="10">10 sec</SelectItem>
+                <SelectItem value="custom">Custom</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
-          <Switch
-            id="auto-stop"
-            checked={autoStop.enabled}
-            onCheckedChange={(v) => onSetAutoStop({ ...autoStop, enabled: v })}
-          />
-        </div>
+        </SettingRow>
+      </section>
 
-        <div className="flex items-center justify-between gap-4">
-          <Label className="font-normal">When focus is lost</Label>
+      <section className="flex min-w-0 flex-col gap-3 border-l pl-4">
+        <SectionTitle>Automation</SectionTitle>
+        <SettingRow
+          id="auto-stop"
+          label="Guard game focus"
+          description={autoStop.enabled && !autoStop.gameProcess.trim()
+            ? <span className="text-amber-700 dark:text-amber-400">Pick the game process below to turn it on.</span>
+            : "Never send keys to other windows."}
+        >
+          <Switch id="auto-stop" checked={autoStop.enabled} onCheckedChange={(v) => onSetAutoStop({ ...autoStop, enabled: v })} />
+        </SettingRow>
+        <SettingRow label="When focus is lost" description={focusLossNote} disabled={!autoStop.enabled}>
           <Select
             value={autoStop.onFocusLoss}
             onValueChange={(v) => onSetAutoStop({ ...autoStop, onFocusLoss: v === "pause" ? "pause" : "stop" })}
@@ -267,22 +249,10 @@ export function SettingsTab({ compactCorner, onSetCompactCorner, autoStop, onSet
               <SelectItem value="pause">Pause &amp; resume</SelectItem>
             </SelectContent>
           </Select>
-        </div>
-        {autoStop.enabled && (
-          <p className="text-[11px] leading-4 text-muted-foreground">
-            {!autoStop.gameProcess.trim()
-              ? "Pick the game process below to activate the guard."
-              : autoStop.onFocusLoss === "pause"
-                ? "Runs wait until the game is in front, pause instantly when you switch away, and resume when you return."
-                : "Runs stop when another window stays in front for about a second."}
-          </p>
-        )}
+        </SettingRow>
 
         <div className="flex flex-col gap-1.5">
-          <div>
-            <Label htmlFor="game-process" className="font-normal">Game process</Label>
-            <p className="text-[11px] leading-4 text-muted-foreground">Choose the game that should keep focus during playback.</p>
-          </div>
+          <RowText id="game-process" label="Game process" description="The game that must stay in front during playback." />
           <Combobox
             value={autoStop.gameProcess}
             filteredItems={filteredProcesses}
@@ -332,84 +302,75 @@ export function SettingsTab({ compactCorner, onSetCompactCorner, autoStop, onSet
               </ComboboxList>
             </ComboboxContent>
           </Combobox>
+          {access?.blocked ? (
+            <p role="alert" className="flex items-start gap-1.5 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-[11px] leading-4 text-destructive">
+              <ShieldAlert className="mt-px size-3.5 shrink-0" />
+              {BLOCKED_INPUT_MESSAGE}
+            </p>
+          ) : (
+            <p className="flex items-center gap-1.5 text-[11px] leading-4 text-muted-foreground">
+              <span>Running as {access?.appElevated ? "administrator" : "standard user"}</span>
+              {autoStop.gameProcess.trim() && access && !access.gameRunning && <span>· game not running</span>}
+              <Button size="xs" variant="ghost" className="ml-auto h-5 px-1.5 text-[11px]" onClick={() => { void refreshAccess() }}>Check</Button>
+            </p>
+          )}
         </div>
-        {access?.blocked ? (
-          <p role="alert" className="flex items-start gap-1.5 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-[11px] leading-4 text-destructive">
-            <ShieldAlert className="mt-px size-3.5 shrink-0" />
-            {BLOCKED_INPUT_MESSAGE}
-          </p>
-        ) : (
-          <p className="flex items-center gap-1.5 text-[11px] leading-4 text-muted-foreground">
-            <span>Running as {access?.appElevated ? "administrator" : "standard user"}</span>
-            {autoStop.gameProcess.trim() && access && !access.gameRunning && <span>· game not running</span>}
-            <Button size="xs" variant="ghost" className="ml-auto h-5 px-1.5 text-[11px]" onClick={() => { void refreshAccess() }}>Check</Button>
-          </p>
-        )}
-        <h3 className="mt-1 border-t pt-2 text-[13px] font-semibold">Recording</h3>
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <Label className="font-normal">Recording countdown</Label>
-            <p className="text-[11px] leading-4 text-muted-foreground">Time to switch to the target window.</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Select value={countdownPreset} onValueChange={(value) => {
-              if (!value) return
-              if (value !== "custom") updateRecordCountdown(value)
-              else if (["3", "5", "10"].includes(recordCountdown)) updateRecordCountdown("4")
-            }}>
-              <SelectTrigger size="sm" className="w-24" aria-label="Recording countdown"><SelectValue>{(value: string) => value === "custom" ? "Custom" : `${value} sec`}</SelectValue></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="3">3 sec</SelectItem>
-                <SelectItem value="5">5 sec</SelectItem>
-                <SelectItem value="10">10 sec</SelectItem>
-                <SelectItem value="custom">Custom</SelectItem>
-              </SelectContent>
-            </Select>
-            {countdownPreset === "custom" && (
-              <div className="flex items-center gap-1">
-                <Input
-                  type="number"
-                  min={1}
-                  max={60}
-                  value={recordCountdown}
-                  onChange={(event) => updateRecordCountdown(event.target.value)}
-                  className="h-8 w-16"
-                  aria-label="Custom recording countdown seconds"
-                />
-                <span className="text-xs text-muted-foreground">sec</span>
-              </div>
-            )}
-          </div>
-        </div>
+      </section>
 
-        </section>
-
-        <section className="col-span-2 mt-4 flex flex-col gap-2 border-t pt-4">
-        <h2 className="text-[13px] font-semibold">Safety</h2>
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
-            <ShieldAlert className="size-4 text-muted-foreground" />
-            <div>
-              <Label className="font-normal">Emergency stop</Label>
-              <p className="text-[11px] leading-4 text-muted-foreground">Stops macros and active recording.</p>
-            </div>
-          </div>
+      <section className="col-span-2 mt-4 flex flex-col gap-3 border-t pt-3">
+        <SectionTitle>Safety</SectionTitle>
+        <SettingRow label="Emergency stop" description="Stops macros and active recording.">
           <div className="flex items-center gap-1">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setCapturingEmergency(true)}
-            >
-              {capturingEmergency ? "Press a key…" : emergencyHotkey ? <Kbd>{codeToLabel(emergencyHotkey)}</Kbd> : "Set hotkey"}
-            </Button>
             {emergencyHotkey && (
               <Button size="icon" variant="ghost" className="size-7" aria-label="Clear emergency hotkey" onClick={() => onSetEmergencyHotkey("")}>
                 <X className="size-3.5" />
               </Button>
             )}
+            <Button size="sm" variant="outline" onClick={() => setCapturingEmergency(true)}>
+              {capturingEmergency ? "Press a key…" : emergencyHotkey ? <Kbd>{codeToLabel(emergencyHotkey)}</Kbd> : "Set hotkey"}
+            </Button>
           </div>
-        </div>
-        </section>
+        </SettingRow>
+      </section>
     </div>
+  )
+}
+
+function SectionTitle({ children, divided = false }: { children: ReactNode; divided?: boolean }) {
+  return <h2 className={`text-[13px] font-semibold ${divided ? "mt-1 border-t pt-3" : ""}`}>{children}</h2>
+}
+
+/** Name with a one-line explanation underneath; every setting uses this. */
+function RowText({ id, label, description }: { id?: string; label: string; description?: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <Label htmlFor={id} className="font-normal">{label}</Label>
+      {description && <div className="mt-0.5 text-[11px] leading-4 text-muted-foreground">{description}</div>}
+    </div>
+  )
+}
+
+/** Text on the left, control on the right, vertically centered. */
+function SettingRow({ id, label, description, disabled = false, children }: {
+  id?: string
+  label: string
+  description?: ReactNode
+  disabled?: boolean
+  children: ReactNode
+}) {
+  return (
+    <div className={`flex min-h-9 items-center justify-between gap-4 ${disabled ? "opacity-60" : ""}`}>
+      <RowText id={id} label={label} description={description} />
+      <div className="shrink-0">{children}</div>
+    </div>
+  )
+}
+
+function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<Button size="icon" variant="outline" className="size-7" aria-label={label} onClick={onClick}>{children}</Button>} />
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   )
 }

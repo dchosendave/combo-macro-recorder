@@ -268,7 +268,7 @@ describe("useComboFile", () => {
       content: exportComboToString(combo),
     })
     expect(onSave).toHaveBeenCalledWith(PATH)
-    expect(toastMock.success).toHaveBeenCalledWith("Saved")
+    expect(toastMock.success).toHaveBeenCalledWith("Saved", { id: "saved" })
   })
 
   it("Ctrl+S without a current path shows the save dialog", async () => {

@@ -40,7 +40,7 @@ export function CompactOverlay({
         </span>
         {paused && <span className="text-xs font-medium text-amber-600 dark:text-amber-400">Waiting for game</span>}
         {profileName && (
-          <span className="text-xs text-muted-foreground">· {profileName}</span>
+          <span className="max-w-28 truncate text-xs text-muted-foreground" title={profileName}>· {profileName}</span>
         )}
       </div>
 
@@ -68,7 +68,7 @@ export function CompactOverlay({
         className="gap-1.5"
       >
         STOP
-        <Kbd>{hotkey}</Kbd>
+        {hotkey && <Kbd>{hotkey}</Kbd>}
       </Button>
     </div>
   )

@@ -11,7 +11,7 @@ const winStub = {
   setResizable: vi.fn().mockResolvedValue(undefined),
   setSize: vi.fn().mockResolvedValue(undefined),
   setPosition: vi.fn().mockResolvedValue(undefined),
-  isAlwaysOnTop: vi.fn().mockResolvedValue(false),
+  isMinimized: vi.fn().mockResolvedValue(false),
   setAlwaysOnTop: vi.fn().mockResolvedValue(undefined),
 }
 
@@ -62,8 +62,7 @@ describe("useCompactMode", () => {
     expect(setResizableFalseOrder).toBeGreaterThan(setSizeOrder)
     // window center (700, 600) is left and below work-area center (960, 540) -> bottom-left corner
     expect(winStub.setPosition).toHaveBeenCalledWith(new LogicalPosition(0, 1042))
-    expect(winStub.isAlwaysOnTop).toHaveBeenCalledTimes(1)
-    expect(winStub.setAlwaysOnTop).toHaveBeenCalledWith(true)
+    expect(winStub.setAlwaysOnTop).toHaveBeenCalledWith(false)
   })
 
   it("exitCompact restores saved position, size, resizable and min constraints", async () => {
@@ -88,22 +87,35 @@ describe("useCompactMode", () => {
     expect(winStub.setAlwaysOnTop).toHaveBeenCalledWith(false)
   })
 
-  it("compact mode restores a prior always-on-top state", async () => {
-    vi.mocked(winStub.isAlwaysOnTop).mockResolvedValue(true)
+  it.each([["true", true], ["false", false], [null, false]])(
+    "bar and restored editor follow the always-on-top setting (%s)",
+    async (stored, expected) => {
+      if (stored !== null) localStorage.setItem("combo-macro-always-on-top", stored)
+      const { result } = renderHook(() => useCompactMode())
+      await act(async () => { await result.current.enterCompact() })
+      await act(async () => { await result.current.exitCompact() })
+      expect(winStub.setAlwaysOnTop.mock.calls).toEqual([[expected], [expected]])
+    },
+  )
+
+  it("restores the current setting when it changed during the run", async () => {
+    localStorage.setItem("combo-macro-always-on-top", "true")
     const { result } = renderHook(() => useCompactMode())
+    await act(async () => { await result.current.enterCompact() })
+    localStorage.setItem("combo-macro-always-on-top", "false")
+    await act(async () => { await result.current.exitCompact() })
+    expect(winStub.setAlwaysOnTop).toHaveBeenLastCalledWith(false)
+  })
 
-    await act(async () => {
-      await result.current.enterCompact()
-    })
-    expect(winStub.setAlwaysOnTop).toHaveBeenCalledWith(true)
-
-    await act(async () => {
-      await result.current.exitCompact()
-    })
-
+  it("leaves a minimized window alone so its size can still be restored", async () => {
+    winStub.isMinimized.mockResolvedValueOnce(true)
+    const { result } = renderHook(() => useCompactMode())
+    await act(async () => { await result.current.enterCompact() })
+    await act(async () => { await result.current.exitCompact() })
     expect(result.current.compactMode).toBe(false)
-    // prior state was on-top -> restored to on-top
-    expect(winStub.setAlwaysOnTop).toHaveBeenLastCalledWith(true)
+    expect(winStub.setSize).not.toHaveBeenCalled()
+    expect(winStub.setPosition).not.toHaveBeenCalled()
+    expect(winStub.setAlwaysOnTop).not.toHaveBeenCalled()
   })
 
   it("setCompactCorner persists to localStorage", () => {
@@ -148,7 +160,6 @@ describe("useCompactMode", () => {
     expect(winStub.setResizable).not.toHaveBeenCalled()
     expect(winStub.setSize).not.toHaveBeenCalled()
     expect(winStub.setPosition).not.toHaveBeenCalled()
-    expect(winStub.isAlwaysOnTop).not.toHaveBeenCalled()
     expect(winStub.setAlwaysOnTop).not.toHaveBeenCalled()
     expect(vi.mocked(getCurrentWindow)).not.toHaveBeenCalled()
   })

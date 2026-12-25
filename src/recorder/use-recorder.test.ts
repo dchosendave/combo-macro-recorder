@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest"
 import { act, renderHook } from "@testing-library/react"
 import { invokeMock, toastMock } from "@/test/tauri-utils"
-import { useRecorder } from "./use-recorder"
+import { RECORD_COUNTDOWN_KEY, loadRecordCountdown, useRecorder } from "./use-recorder"
 import type { RecordedEvent } from "./events-to-steps"
 import type { SkillStep } from "@/shared/types"
 
@@ -135,6 +135,21 @@ describe("useRecorder", () => {
 
     expect(result.current.isRecording).toBe(false)
     expect(invokeMock).toHaveBeenCalledWith("stop_recording")
+  })
+
+  it("starts immediately when the saved countdown is Off", async () => {
+    localStorage.setItem(RECORD_COUNTDOWN_KEY, "0")
+    expect(loadRecordCountdown()).toBe(0)
+    const { result } = renderHook(() => useRecorder())
+    await act(async () => { await result.current.startRecording() })
+    expect(result.current.countdown).toBeNull()
+    expect(invokeMock).toHaveBeenCalledWith("start_recording")
+    for (const [saved, seconds] of [["-4", 0], ["99", 60], ["junk", 3]] as const) {
+      localStorage.setItem(RECORD_COUNTDOWN_KEY, saved)
+      expect(loadRecordCountdown()).toBe(seconds)
+    }
+    localStorage.removeItem(RECORD_COUNTDOWN_KEY)
+    expect(loadRecordCountdown()).toBe(3)
   })
 
   it("counts down before invoking the backend and can be cancelled", async () => {
