@@ -1,7 +1,7 @@
 {
   "name": "hamin-macro-recorder",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.2.1",
   "author": "Lowie Dave Dichoson",
   "license": "MIT",
   "type": "module",
