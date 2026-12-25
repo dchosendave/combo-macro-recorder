@@ -90,66 +90,77 @@ const F_KEYS: [Key; 24] = [
     Key::F24,
 ];
 
+// enigo's `Key::Num0..9` are the top-row digit keys (VK_0..VK_9); the
+// numpad keys the recorder and picker call `Num0..9` are `Key::Numpad0..9`.
 const NUM_KEYS: [Key; 10] = [
-    Key::Num0,
-    Key::Num1,
-    Key::Num2,
-    Key::Num3,
-    Key::Num4,
-    Key::Num5,
-    Key::Num6,
-    Key::Num7,
-    Key::Num8,
-    Key::Num9,
+    Key::Numpad0,
+    Key::Numpad1,
+    Key::Numpad2,
+    Key::Numpad3,
+    Key::Numpad4,
+    Key::Numpad5,
+    Key::Numpad6,
+    Key::Numpad7,
+    Key::Numpad8,
+    Key::Numpad9,
 ];
 
-/// Releases every key it was constructed with when dropped. The runner loops
-/// press/release through the guard, so a normal return, a Repeat-N finish, a
-/// cancellation, and a panic (unwinding runs destructors) all release held
-/// keys exactly once. Right-click is released first, then the step keys.
+/// Tracks what this run is holding and releases it when dropped. The runner
+/// loops press/release through the guard, so a normal return, a Repeat-N
+/// finish, a cancellation, and a panic (unwinding runs destructors) all
+/// release held input exactly once. Only keys this run pressed and has not yet
+/// released are released, so cleanup never sends stray key-ups for keys the
+/// user may be holding physically. Right-click is released first.
 pub(crate) struct KeyReleaseGuard<'a> {
     injector: &'a mut dyn KeyInjector,
-    keys: Vec<Key>,
-    release_right_click: bool,
+    held: Vec<Key>,
+    right_click_held: bool,
 }
 
 impl<'a> KeyReleaseGuard<'a> {
-    pub(crate) fn new(
-        injector: &'a mut dyn KeyInjector,
-        keys: Vec<Key>,
-        release_right_click: bool,
-    ) -> Self {
-        KeyReleaseGuard {
-            injector,
-            keys,
-            release_right_click,
-        }
+    pub(crate) fn new(injector: &'a mut dyn KeyInjector) -> Self {
+        KeyReleaseGuard { injector, held: Vec::new(), right_click_held: false }
     }
 
     pub(crate) fn press(&mut self, key: Key) -> Result<(), String> {
         self.injector.press(key);
+        if !self.held.contains(&key) { self.held.push(key); }
         self.injector.error().map_or(Ok(()), Err)
     }
 
     pub(crate) fn release(&mut self, key: Key) -> Result<(), String> {
         self.injector.release(key);
+        self.held.retain(|held| *held != key);
         self.injector.error().map_or(Ok(()), Err)
     }
 
     pub(crate) fn press_right_click(&mut self) -> Result<(), String> {
         self.injector.press_right_click();
+        self.right_click_held = true;
         self.injector.error().map_or(Ok(()), Err)
+    }
+
+    /// Releases right-click and every held key without dropping the guard,
+    /// used when a run pauses mid-cycle so nothing stays held while the game
+    /// is in the background.
+    pub(crate) fn release_all(&mut self) -> Result<(), String> {
+        self.release_everything();
+        self.injector.error().map_or(Ok(()), Err)
+    }
+
+    fn release_everything(&mut self) {
+        if std::mem::take(&mut self.right_click_held) {
+            self.injector.release_right_click();
+        }
+        for key in std::mem::take(&mut self.held) {
+            self.injector.release(key);
+        }
     }
 }
 
 impl Drop for KeyReleaseGuard<'_> {
     fn drop(&mut self) {
-        if self.release_right_click {
-            self.injector.release_right_click();
-        }
-        for key in &self.keys {
-            self.injector.release(*key);
-        }
+        self.release_everything();
     }
 }
 
@@ -226,8 +237,10 @@ mod tests {
         assert_eq!(parse_key("F1"), Some(Key::F1));
         assert_eq!(parse_key("F12"), Some(Key::F12));
         assert_eq!(parse_key("F24"), Some(Key::F24));
-        assert_eq!(parse_key("Num0"), Some(Key::Num0));
-        assert_eq!(parse_key("Num9"), Some(Key::Num9));
+        assert_eq!(parse_key("Num0"), Some(Key::Numpad0));
+        assert_eq!(parse_key("Num9"), Some(Key::Numpad9));
+        // Top-row digits stay distinct from the numpad.
+        assert_eq!(parse_key("0"), Some(Key::Unicode('0')));
     }
 
     #[test]
@@ -235,7 +248,7 @@ mod tests {
         assert_eq!(parse_key("space"), Some(Key::Space));
         assert_eq!(parse_key("ENTER"), Some(Key::Return));
         assert_eq!(parse_key("f5"), Some(Key::F5));
-        assert_eq!(parse_key("num3"), Some(Key::Num3));
+        assert_eq!(parse_key("num3"), Some(Key::Numpad3));
         assert_eq!(parse_key("pagedown"), Some(Key::PageDown));
     }
 
@@ -254,19 +267,45 @@ mod tests {
     }
 
     #[test]
-    fn key_release_guard_drop_releases_right_click_then_keys() {
+    fn key_release_guard_drop_releases_only_held_input() {
         let mut injector = MockInjector::default();
+        let log = injector.log();
         {
-            let _guard =
-                KeyReleaseGuard::new(&mut injector, vec![Key::Unicode('a'), Key::Space], true);
+            let mut guard = KeyReleaseGuard::new(&mut injector);
+            guard.press_right_click().unwrap();
+            guard.press(Key::Unicode('a')).unwrap();
+            guard.press(Key::Space).unwrap();
+            guard.press(Key::Unicode('b')).unwrap();
+            guard.release(Key::Unicode('b')).unwrap();
         }
         assert_eq!(
-            injector.log().lock().clone(),
+            log.lock().clone(),
             vec![
+                InjectedEvent::PressRightClick,
+                InjectedEvent::Press(Key::Unicode('a')),
+                InjectedEvent::Press(Key::Space),
+                InjectedEvent::Press(Key::Unicode('b')),
+                InjectedEvent::Release(Key::Unicode('b')),
                 InjectedEvent::ReleaseRightClick,
                 InjectedEvent::Release(Key::Unicode('a')),
                 InjectedEvent::Release(Key::Space),
             ]
+        );
+    }
+
+    #[test]
+    fn key_release_guard_sends_nothing_when_nothing_is_held() {
+        let mut injector = MockInjector::default();
+        let log = injector.log();
+        {
+            let mut guard = KeyReleaseGuard::new(&mut injector);
+            guard.press(Key::Unicode('q')).unwrap();
+            guard.release(Key::Unicode('q')).unwrap();
+            guard.release_all().unwrap();
+        }
+        assert_eq!(
+            log.lock().clone(),
+            vec![InjectedEvent::Press(Key::Unicode('q')), InjectedEvent::Release(Key::Unicode('q'))]
         );
     }
 
@@ -276,7 +315,8 @@ mod tests {
         let log = injector.log();
 
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = KeyReleaseGuard::new(&mut injector, vec![Key::Unicode('q')], false);
+            let mut guard = KeyReleaseGuard::new(&mut injector);
+            guard.press(Key::Unicode('q')).unwrap();
             panic!("boom");
         }));
 
@@ -284,7 +324,7 @@ mod tests {
         // Drop ran during unwind, releasing the held key.
         assert_eq!(
             log.lock().clone(),
-            vec![InjectedEvent::Release(Key::Unicode('q'))]
+            vec![InjectedEvent::Press(Key::Unicode('q')), InjectedEvent::Release(Key::Unicode('q'))]
         );
     }
 }

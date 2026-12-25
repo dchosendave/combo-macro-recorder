@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { derivePotionRun, deriveSkillRun } from "@/shared/run-validation"
+import { derivePotionRun, deriveSkillRun, describeRunBlocker, findChannelKeyOverlap } from "@/shared/run-validation"
 import { toRunnerInputs } from "@/runner/runner-inputs"
 import { defaultPotionConfig, defaultSkillConfig } from "@/shared/defaults"
 import type { CurrentCombo, PotionConfig, SkillConfig } from "@/shared/types"
@@ -105,9 +105,9 @@ describe("deriveSkillRun", () => {
     expect(result.canRun).toBe(false)
     expect(result.delayError).toBe(true)
   })
-  it("cannot run when disabled", () => {
+  it("ignores the stored enabled flag: steps decide", () => {
     const r = deriveSkillRun(skillConfig({ enabled: false, steps: [{ id: "s1", type: "keydown", key: "a" }] }))
-    expect(r.canRun).toBe(false)
+    expect(r.canRun).toBe(true)
   })
 
   it("cannot run without a keydown step", () => {
@@ -253,5 +253,34 @@ describe("toRunnerInputs", () => {
     expect(JSON.stringify(skillsConfig)).toBe(
       '{"holdRightClick":false,"steps":[{"type":"keydown","key":"1"}],"repeatMode":"loop","repeatCount":1}',
     )
+  })
+})
+
+describe("describeRunBlocker", () => {
+  const potions = { keys: { q: true, w: false, e: false, r: false }, delayMs: 2, repeatMode: "loop" as const, repeatCount: 1 }
+  const skills = { holdRightClick: false, steps: [{ type: "keydown" as const, key: "1" }], repeatMode: "loop" as const, repeatCount: 1 }
+  const base = {
+    potionsEnabled: true, potionsCanRun: true, potionsDelayError: false, potionsRepeatError: false, potionsConfig: potions,
+    skillsCanRun: true, skillsKeyError: false, skillsDelayError: false, skillsRepeatError: false, skillsConfig: skills,
+  }
+
+  it("returns null when something can run without conflicts", () => {
+    expect(describeRunBlocker(base)).toBeNull()
+    expect(describeRunBlocker({ ...base, skillsCanRun: false })).toBeNull()
+  })
+
+  it("explains shared potion/skill keys before Rust rejects them", () => {
+    const overlapping = { ...skills, steps: [{ type: "keydown" as const, key: "Q" }, { type: "delay" as const, ms: 5 }, { type: "keyup" as const, key: "Q" }] }
+    expect(findChannelKeyOverlap(potions, overlapping)).toEqual(["Q"])
+    expect(describeRunBlocker({ ...base, skillsConfig: overlapping })).toMatch(/Q is used by both/)
+    expect(describeRunBlocker({ ...base, skillsConfig: overlapping, skillsCanRun: false })).toBeNull()
+  })
+
+  it("names the first reason nothing can run", () => {
+    const none = { ...base, potionsCanRun: false, skillsCanRun: false }
+    expect(describeRunBlocker({ ...none, potionsConfig: { ...potions, keys: { q: false, w: false, e: false, r: false } } })).toMatch(/select at least one key/)
+    expect(describeRunBlocker({ ...none, potionsDelayError: true })).toMatch(/hold delay/)
+    expect(describeRunBlocker({ ...none, potionsEnabled: false, skillsKeyError: true })).toMatch(/unsupported key/)
+    expect(describeRunBlocker({ ...none, potionsEnabled: false })).toMatch(/Add a KeyDown step to Skills or turn on Potions/)
   })
 })

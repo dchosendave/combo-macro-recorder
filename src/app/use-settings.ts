@@ -68,7 +68,6 @@ export function useSettings() {
     potionsDelayError: potions.potionsDelayError, potionsRepeatError: potions.potionsRepeatError,
     potionsCanRun: potions.potionsCanRun,
     // Skills
-    skillsEnabled: skills.skillsEnabled, setSkillsEnabled: skills.setSkillsEnabled,
     holdRightClick: skills.holdRightClick, setHoldRightClick: skills.setHoldRightClick,
     skillSteps: skills.skillSteps, setSkillSteps: skills.setSkillSteps,
     addSkillKeydown: skills.addSkillKeydown, addSkillKeyup: skills.addSkillKeyup, addSkillDelay: skills.addSkillDelay,
@@ -92,6 +91,7 @@ export function useSettings() {
     updateHotkeyBinding: hotkeysFeature.updateHotkeyBinding, updateHotkeyPath: hotkeysFeature.updateHotkeyPath,
     updateHotkeyMode: hotkeysFeature.updateHotkeyMode,
     updateHotkeyCyclePaths: hotkeysFeature.updateHotkeyCyclePaths,
+    assignComboHotkey: hotkeysFeature.assignComboHotkey, unassignComboHotkey: hotkeysFeature.unassignComboHotkey,
     moveHotkeyUp: hotkeysFeature.moveHotkeyUp, moveHotkeyDown: hotkeysFeature.moveHotkeyDown,
     applyCombo,
     // Global

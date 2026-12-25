@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react"
+import { assignComboHotkey as assignCombo, unassignComboHotkey as unassignCombo } from "@/hotkeys/hotkey-mapping"
 import type { HotkeyBinding } from "@/shared/types"
 
 export function useHotkeySettings(initial: HotkeyBinding[]) {
@@ -45,6 +46,14 @@ export function useHotkeySettings(initial: HotkeyBinding[]) {
     setHotkeys((prev) => prev.map((profile) => profile.id === id ? { ...profile, comboPaths } : profile))
   }, [])
 
+  const assignComboHotkey = useCallback((path: string, shortcut: string) => {
+    setHotkeys((prev) => assignCombo(prev, path, shortcut))
+  }, [])
+
+  const unassignComboHotkey = useCallback((path: string) => {
+    setHotkeys((prev) => unassignCombo(prev, path))
+  }, [])
+
   const moveHotkeyUp = useCallback((id: string) => {
     setHotkeys((prev) => {
       const idx = prev.findIndex((p) => p.id === id)
@@ -71,6 +80,7 @@ export function useHotkeySettings(initial: HotkeyBinding[]) {
     hotkeys, setHotkeys,
     addHotkey, deleteHotkey, renameHotkey,
     updateHotkeyBinding, updateHotkeyPath, updateHotkeyMode, updateHotkeyCyclePaths,
+    assignComboHotkey, unassignComboHotkey,
     moveHotkeyUp, moveHotkeyDown,
     hotkey,
     persisted: hotkeys,

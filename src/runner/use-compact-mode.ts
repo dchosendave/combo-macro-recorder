@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { currentMonitor, getCurrentWindow, LogicalPosition } from "@tauri-apps/api/window"
 import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi"
 import { toast } from "sonner"
+import { loadAlwaysOnTop } from "@/shared/persistence"
 import type { CompactCorner } from "@/shared/types"
 
 const COMPACT = new LogicalSize(500, 38)
@@ -24,7 +25,6 @@ export function useCompactMode() {
 
   const savedPositionRef = useRef<PhysicalPosition | null>(null)
   const savedPhysSizeRef = useRef<PhysicalSize | null>(null)
-  const previousAlwaysOnTopRef = useRef(false)
   const queueRef = useRef<Promise<void>>(Promise.resolve())
   const enqueue = useCallback((operation: () => Promise<void>) => {
     const result = queueRef.current.then(operation, operation)
@@ -41,7 +41,7 @@ export function useCompactMode() {
       () => win.setSize(size),
       () => savedPositionRef.current ? win.setPosition(savedPositionRef.current) : Promise.resolve(),
       () => win.setSizeConstraints(MIN_CONSTRAINTS),
-      () => win.setAlwaysOnTop(previousAlwaysOnTopRef.current),
+      () => win.setAlwaysOnTop(loadAlwaysOnTop()),
     ]) {
       try { await operation() } catch (error) { failure ??= error }
     }
@@ -61,9 +61,11 @@ export function useCompactMode() {
     if (compactModeRef.current) return
     try {
       const win = getCurrentWindow()
+      // A minimized window reports a placeholder size and position that could
+      // not be restored later, so a run started while minimized stays minimized.
+      if (await win.isMinimized()) return
       const current = await win.innerSize()
       savedPositionRef.current = await win.outerPosition()
-      previousAlwaysOnTopRef.current = await win.isAlwaysOnTop()
       savedPhysSizeRef.current = new PhysicalSize(current.width, current.height)
 
       await win.setSizeConstraints(null)
@@ -71,7 +73,7 @@ export function useCompactMode() {
       await win.setSize(COMPACT)
       await win.setResizable(false)
 
-      await win.setAlwaysOnTop(true)
+      await win.setAlwaysOnTop(loadAlwaysOnTop())
 
       const monitor = await currentMonitor()
       if (monitor) {

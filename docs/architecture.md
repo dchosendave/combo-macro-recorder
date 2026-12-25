@@ -42,8 +42,9 @@ document itself cannot scroll into blank space; individual editors and settings
 areas own any required overflow.
 
 The shell uses three fixed horizontal layers above the active tab: the custom
-title bar, the file/run toolbar, and one static navigation row for Potions,
-Skills, Hotkeys, and Settings. There is no collapsible sidebar. Tab content is
+title bar, the file/run toolbar, and one static navigation row for Skills,
+Potions, Hotkeys, and Settings. The app opens on Skills so users can start
+building a combo immediately. There is no collapsible sidebar. Tab content is
 flat rather than wrapped in page-level cards; borders are reserved for editable
 or selectable regions such as the skill-step list and hotkey profiles.
 
@@ -51,8 +52,11 @@ Skills gives its remaining height to the step list. List view uses 28 px grid
 rows with a sticky Type/Value/Actions header and inline editors; selection,
 dragging, validation, and playback state are expressed as row highlights.
 Layout and step-label choices share a View popover. Playback speed and repeat
-settings live in a separate toolbar popover, and only the step list scrolls. Hotkey
-profiles are always-visible labeled forms for shortcut, run mode, and combo assignment. Settings uses two columns separated
+settings live in a separate toolbar popover, and only the step list scrolls. Hotkeys
+lists combos with a one-click Set key (`combo-hotkey-list.tsx`, pure rules in
+`hotkey-mapping.ts`); profiles without a combo row are
+listed after the combos so every registered shortcut stays visible. `use-shortcut-capture.ts`
+is shared with the Skills toolbar button and commits on key release. Settings uses two columns separated
 by dividers, followed by a full-width Safety section; its process picker displays
 friendly/window names above executable names.
 
@@ -118,6 +122,9 @@ sequenceDiagram
     end
     loop every 250ms while channels run
         MON->>OS: GetForegroundWindow → owning PID
+        alt first game sighting
+            MON->>RUN: paused = false (run started paused)
+            MON-->>FE: macro-paused {sessionId, paused: false}
         alt game focused (after first sighting)
             MON->>MON: reset grace timer
         alt game not focused for > 750ms grace
@@ -137,7 +144,11 @@ rapid stop/start can never interleave (e.g. potions of combo A running alongside
 skills of combo B).
 
 Hotkey combo cache (`useGlobalHotkeys`): parsed combos are cached per path
-(preloaded at mount / when the profile path set changes) so presses are instant.
+(preloaded at mount / when the profile path set changes) with the file's
+`combo_file_stamp`. Each press compares the stamp and re-reads only a changed
+file, so external edits are picked up and a deleted file fails instead of running
+from memory. A rejected switch restores the previously running profile instead
+of clearing it, because Rust validates before stopping the old run.
 `clearCachedCombo` (wired to the file-save flow) deletes the entry and bumps a
 cache generation counter; in-flight reads retry until the generation is stable.
 Recovery also invalidates the cache. Saved profiles execute without changing the
@@ -154,14 +165,16 @@ Args/returns are JSON-serialized camelCase (serde `rename_all = "camelCase"`).
 | `get_runner_status` | — | `RunnerStatus` | Reconcile frontend state with Rust on mount |
 | `save_file` | `path`, `content` | `()` | Atomically replace combo JSON and retain the previous contents as `.bak` |
 | `read_file` | `path` | `string` | Read combo JSON (`fs::read_to_string`) |
+| `combo_file_stamp` | `path` | `string` | Metadata-only change marker (mtime + size) used to revalidate the hotkey combo cache |
 | `read_backup_file` | `path` | `string` | Read the sibling recovery copy |
 | `restore_backup_file` | `path` | `()` | Atomically restore the recovery copy without rotating the damaged primary |
 | `read_jitbit_file` | `path` | `string` | Read `.mcr` text (UTF-8, UTF-16 BOM fallback) |
 | `list_combo_files` | `path` (dir) | `{name, path}[]` | List `.json` files in a directory, case-insensitive sorted (used by the Hotkeys tab file picker) |
 | `set_hotkeys` | `hotkeys: {shortcut, hotkeyId}[]` | `()` | Validate canonical duplicates, diff-register shortcuts, and roll back additions/removals on failure; report rollback errors |
 | `start_recording` | — | `()` | Start the key-polling thread |
-| `stop_recording` | — | `{timestampMs, key, action}[]` | Stop polling, return recorded events |
+| `stop_recording` | — | `{events: {timestampMs, key, action}[], truncated}` | Stop polling, return recorded events and whether the event cap dropped presses |
 | `set_hard_corners` | `enabled: bool` | `()` | Toggle Windows 11 DWM corner rounding on the calling window (`true` = square). No-op off-Windows; used by compact mode |
+| `check_input_access` | `gameProcess` | `{appElevated, gameRunning, gameElevated, blocked}` | Detect the UIPI mismatch (elevated game, standard app) that silently drops injected input (`runner/elevation.rs`) |
 | `list_processes` | — | `{pid, name, title?, friendly?}[]` | Snapshot of running processes for the Settings → Auto-stop picker: deduped by exe name (case-insensitive), sorted, with the first visible window title and a version-resource friendly name (`FileDescription` → `ProductName`) per process. Empty off-Windows |
 
 `PotionConfig`/`SkillConfig` are the backend shapes (`src-tauri/src/runner/potions.rs`,
@@ -176,6 +189,7 @@ Args/returns are JSON-serialized camelCase (serde `rename_all = "camelCase"`).
 | `macro-step` | Rust → frontend | `{sessionId, stepIndex}` | skills progress, capped near 60 Hz |
 | `macro-finished` | Rust → frontend | `{sessionId, channel, cycle, reason: "repeat-complete"\|"injection-failure", error?}` | channel completion or worker failure |
 | `macro-auto-stopped` | Rust → frontend | `{sessionId, reason: "focus-lost"}` | once, when the focus monitor stops a run |
+| `macro-paused` | Rust → frontend | `{sessionId, paused}` | each pause-mode focus transition |
 
 `macro-finished` does **not** fire for manual stops; the
 frontend resets running state on `stop_all` itself. `macro-auto-stopped` fires only
@@ -203,13 +217,12 @@ teardown as a manual stop (exit compact, clear profile ref), and toasts the reas
 | `combo-macro-last-path` | Last opened/saved combo path (auto-load target) |
 | `combo-macro-auto-load` | `"false"` disables auto-loading the last combo on startup |
 | `combo-macro-combo-dir` | Combo folder used by the Hotkeys tab file picker |
-| `combo-macro-always-on-top` | `"true"` keeps the window always on top |
+| `combo-macro-always-on-top` | `"true"` keeps the editor and compact bar always on top |
 | `combo-macro-compact-corner` | Compact overlay corner: `auto`/`top-right`/`top-left`/`bottom-right`/`bottom-left` |
 | `combo-macro-recent-files` | `string[]` of recently opened/saved combo paths, most recent first, capped at 8 |
 | `combo-macro-auto-stop` | Auto-stop config `{enabled: boolean, gameProcess: string}` (Settings → Auto-stop) |
 | `combo-macro-emergency-hotkey` | Optional emergency-stop shortcut; absent means unset |
-| `combo-macro-record-countdown` | Recording countdown seconds (`1–60`, default `3`) |
-| `combo-macro-skill-editor-view` | Skills editor view: `list` or `timeline` |
+| `combo-macro-record-countdown` | Recording countdown seconds (`0` = off, up to `60`, default `3`) |
 
 ### Reliability and editor additions
 
@@ -224,9 +237,10 @@ teardown as a manual stop (exit compact, clear profile ref), and toasts the reas
 - The shared key vocabulary covers printable characters, navigation keys,
   F1–F24, and numpad keys. Unsupported keys block running; unmatched KeyDown
   steps remain runnable with a warning.
-- List and Timeline views share multi-selection, ordered copy/cut/paste, disabled
-  steps, and bulk delay editing. Timeline shows proportional delays, cumulative
-  timestamps, effective duration, and session-safe playback progress.
+- The step list supports multi-selection, ordered copy/cut/paste, disabled
+  steps, bulk delay editing, and session-safe playback progress. The former
+  read-only Timeline view was removed; a stale `combo-macro-skill-editor-view`
+  key is ignored.
 
 ## Combo file format
 
@@ -286,12 +300,16 @@ the command before switching and rejects overlapping channel keys. See
   order, wait `delayMs`, release. Emits `macro-activation` every 10 cycles (throttle).
 - **Skills loop** (`skills.rs`): optionally holds right-click for the whole run, then
   executes the step list (`delay`/`keydown`/`keyup`). Emits `macro-activation` at no more than about 60 Hz.
+  Each cycle lasts at least `MIN_CYCLE` (10 ms) so a step list without delays cannot
+  flood SendInput from a high-priority thread ([ADR 0007](decisions/0007-fail-closed-runs.md)).
 - Repeat-N mode emits `macro-finished` with `reason: "repeat-complete"` and stops the channel when the count is reached.
 - Skills emit session-tagged `macro-step` progress at no more than about 60 Hz. The editor ignores other sessions and highlights the corresponding enabled source step.
-- **Focus monitor** (`focus.rs`): when `autoStop` is active, `start_combo_inner` spawns a
+- **Focus monitor** (`focus.rs`): when `autoStop` is active, `start_combo_inner` sets the
+  shared `paused` flag (in both stop and pause mode) and spawns a
   monitor thread that polls `GetForegroundWindow()` every 250 ms and compares the owning
-  PID against the configured game process name (`CreateToolhelp32Snapshot`). Once the game
-  has been seen focused at least once, a foreground loss persisting past the 750 ms grace
+  PID against the configured game process name (`CreateToolhelp32Snapshot`). Nothing is
+  injected until the game is first seen focused; that sighting clears `paused` and emits
+  `macro-paused {paused: false}`. Once the game has been seen focused, a foreground loss persisting past the 750 ms grace
   period stops both channels (`stop_all_inner`) and emits `macro-auto-stopped`
   `{sessionId, reason: "focus-lost"}`. The monitor is self-terminating — it exits when the channels
   stop — and captures `monitor_gen` (bumped by every `start_combo`). The generation is
@@ -299,6 +317,19 @@ the command before switching and rejects overlapping channel keys. See
   A sample with no foreground window resets the grace timer. The provider is abstracted behind `ForegroundProvider` (like
   `InjectorFactory`), so tests script the foreground with a mock. Windows-only; no-op
   fallback elsewhere.
+- **Pause mode** (`autoStop.onFocusLoss = "pause"`): like stop mode, the run starts
+  paused until the monitor (polling every 100 ms, no grace period) sees the game focused. Any other
+  foreground process sets the flag again. Flag changes happen under `switch_lock` with a
+  generation check (`set_paused_if_current`), so a stale monitor cannot freeze a newer
+  run, and each transition emits `macro-paused`. Loops check the flag before every key
+  and cut holds/delays short via `sleep_precise_while`; on pause they call
+  `KeyReleaseGuard::release_all`, wait, and restart the interrupted cycle (uncounted).
+  Stop always clears the flag. See [ADR 0006](decisions/0006-pause-on-focus-loss.md).
+- **Emergency stop** is handled natively first: the global-shortcut handler in `lib.rs`
+  calls `stop_all_inner` on a worker thread for the `__emergency_stop__` id, then emits
+  `macro-hotkey` so the UI cancels recording and runs its normal teardown.
+- **Single instance**: `tauri-plugin-single-instance` focuses the running window instead
+  of starting a second process that would contend for the same shortcuts and keys.
 - **Process enumeration** (`processes.rs`) is shared by the monitor's game matching and
   the Settings picker (`list_processes`), with two cost tiers: `running_processes()`
   (names only, `CreateToolhelp32Snapshot`) is what the monitor polls at 4 Hz;
@@ -313,11 +344,14 @@ the command before switching and rejects overlapping channel keys. See
   (SendInput `KEYEVENTF_UNICODE` — the proven path for letters/digits); named
   tokens (`Space`, `Enter`, `F1`–`F24`, `Num0`–`Num9`, `PageUp`, arrows, … —
   the vocabulary emitted by the recorder's `vk_to_readable`) map to real VK
-  keys so recorded special keys replay as themselves. Unknown tokens are
+  keys so recorded special keys replay as themselves. `Num0`–`Num9` are numpad
+  keys and map to enigo's `Key::Numpad0`–`Numpad9`; enigo's `Key::Num0`–`Num9`
+  are the top-row digits. Unknown tokens are
   rejected at the command boundary. Jitbit import (`src/skills/parsers.ts`) accepts the same tokens.
 - Key release: both loops press/release through a `KeyReleaseGuard`
-  (`injector.rs`) whose `Drop` releases the right-click and every step key on
-  normal return, Repeat-N completion, cancellation, **or panic** (unwinding
+  (`injector.rs`) that tracks what the run currently holds. Its `Drop` releases
+  the right-click and every still-held key (never keys the run did not press, so
+  physically held keys are not disturbed) on normal return, Repeat-N completion, cancellation, **or panic** (unwinding
   runs destructors). `lib.rs` also stops both channels on `RunEvent::ExitRequested`,
   since Windows does not auto-release SendInput-injected keys when the
   injecting process dies. Hard-killing the process (task manager) is the one
@@ -329,7 +363,12 @@ the command before switching and rejects overlapping channel keys. See
   `GetAsyncKeyState`, then requests a 1 ms sleep between scans. It edge-detects
   transitions system-wide. Scheduler timing means the requested sleep does not
   guarantee 1 ms capture precision.
-- Modifier keys (Shift/Ctrl/Alt) are intentionally skipped (`should_track`).
+- Modifier keys (Shift/Ctrl/Alt) are intentionally skipped (`should_track`). F1–F24
+  (`0x70`–`0x87`) are tracked.
+- At most 20,000 events are kept. Past the cap new presses are dropped but releases
+  of recorded presses are kept, so no recorded key stays down; `stop_recording`
+  reports `truncated` and the UI warns. A release without a recorded press (a key
+  held when recording started) is ignored.
 - Timestamps are milliseconds elapsed since recording start, assigned per poll batch.
 - `useRecorder` (`src/recorder/use-recorder.ts`) stops the recording and converts the
   events into the step list; the conversion (`eventsToSteps` + the `RecordedEvent`
@@ -367,7 +406,7 @@ the command before switching and rejects overlapping channel keys. See
 - While a combo runs, the window resizes to 500×38 logical px outer size (~30px
   client area; min-size constraints cleared) and parks in the chosen screen corner.
 - `auto` corner = the corner matching the window center relative to the work-area center.
-- Transitions are serialized. Exit and partial-entry failure restore the previous physical size, position, topmost state, and min-size constraints, including at mixed DPI.
+- Transitions are serialized. Exit and partial-entry failure restore the previous physical size, position, and min-size constraints, including at mixed DPI. Topmost state always comes from the saved setting, in the bar and after restore. Entry is skipped while minimized because the window reports placeholder geometry.
 - Entering compact mode calls `set_hard_corners(true)` (square corners for the
   bar — Win11 DWM rounds undecorated windows by default); exiting restores the
   system default rounding. Both are fire-and-forget: cosmetic only.

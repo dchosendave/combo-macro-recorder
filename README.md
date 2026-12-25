@@ -5,13 +5,13 @@ A Tauri 2 + React 19 desktop app for building, recording, and globally triggerin
 ## Features
 
 - Q/W/E/R potion channel with custom timing and Loop or Repeat N.
-- Skill List and Timeline editors with selection, reorder, copy/cut/paste, bulk delays, disabled steps, undo/redo, and playback speed.
+- Skill step editor with selection, reorder, copy/cut/paste, bulk delays, disabled steps, undo/redo, and playback speed.
 - System-wide recording with a configurable countdown.
 - Jitbit Macro Recorder import.
 - Named hotkey profiles with Toggle, Hold, Start only, Stop only, and Cycle modes.
 - Optional independent emergency-stop shortcut and focus-loss auto-stop.
 - Atomic combo saves, previous-version backups, explicit recovery, recent files, and auto-load.
-- Compact always-on-top running bar with stop/expand controls and active-step visualization.
+- Compact running bar (optionally always on top) with stop/expand controls and active-step visualization.
 - Replayable in-app Help, light/dark themes, and a borderless custom window.
 
 ## Quick usage

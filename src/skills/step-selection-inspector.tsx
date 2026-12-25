@@ -1,4 +1,4 @@
-import { ClipboardPaste, Copy, Eye, EyeOff, Scissors, SlidersHorizontal, Trash2 } from "lucide-react"
+import { ClipboardPaste, Copy, Eye, EyeOff, Scissors, SlidersHorizontal, Trash2, X } from "lucide-react"
 import { Button } from "@/shared/components/ui/button"
 import { Input } from "@/shared/components/ui/input"
 import { Separator } from "@/shared/components/ui/separator"
@@ -25,6 +25,7 @@ type StepSelectionInspectorProps = {
   onToggleDisabled: () => void
   onDelete: () => void
   onAdjustDelay: (operation: "set" | "add" | "subtract") => void
+  onClear: () => void
 }
 
 export function StepSelectionInspector({
@@ -41,26 +42,35 @@ export function StepSelectionInspector({
   onToggleDisabled,
   onDelete,
   onAdjustDelay,
+  onClear,
 }: StepSelectionInspectorProps) {
   return (
     <Sheet>
-      <div className="flex items-center gap-2 rounded-xl border bg-muted/30 px-2 py-1.5">
+      {/* Same height as the add-step row it replaces, so the list never jumps. */}
+      <div className="flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-primary/5 pl-2.5 ring-1 ring-primary/15">
         <span className="min-w-0 flex-1 truncate text-xs font-medium">
-          {selectedCount > 0 ? `${selectedCount} step${selectedCount === 1 ? "" : "s"} selected` : `${clipboardCount} copied step${clipboardCount === 1 ? "" : "s"}`}
+          {selectedCount} step{selectedCount === 1 ? "" : "s"} selected
         </span>
-        <SheetTrigger render={<Button size="sm" variant="outline" className="h-7" />}>
+        <SheetTrigger render={<Button size="sm" variant="ghost" className="h-7 gap-1" />}>
           <SlidersHorizontal className="size-3" />
           Inspect
         </SheetTrigger>
+        <Button size="sm" variant="ghost" className="h-7 gap-1" onClick={onDuplicate}>
+          <Copy className="size-3" /> Duplicate
+        </Button>
+        <Button size="sm" variant="ghost" className="h-7 gap-1 text-destructive hover:text-destructive" onClick={onDelete}>
+          <Trash2 className="size-3" /> Delete
+        </Button>
+        <Button size="icon" variant="ghost" className="size-7" aria-label="Clear selection (Esc)" title="Clear selection (Esc)" onClick={onClear}>
+          <X className="size-3.5" />
+        </Button>
       </div>
 
       <SheetContent className="w-full sm:max-w-sm">
         <SheetHeader>
           <SheetTitle>Step inspector</SheetTitle>
           <SheetDescription>
-            {selectedCount > 0
-              ? `Edit ${selectedCount} selected step${selectedCount === 1 ? "" : "s"}. All changes remain undoable.`
-              : "Paste the copied steps at the end of the macro."}
+            {`Edit ${selectedCount} selected step${selectedCount === 1 ? "" : "s"}. All changes remain undoable.`}
           </SheetDescription>
         </SheetHeader>
 

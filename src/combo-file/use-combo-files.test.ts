@@ -1,5 +1,7 @@
 import { act, renderHook } from "@testing-library/react"
 import { describe, it, expect, beforeEach } from "vitest"
+import { open } from "@tauri-apps/plugin-dialog"
+import { vi } from "vitest"
 import { invokeMock } from "@/test/tauri-utils"
 import { useComboFiles } from "@/combo-file/use-combo-files"
 
@@ -42,6 +44,20 @@ describe("useComboFiles", () => {
     await act(async () => {})
 
     expect(result.current.comboFiles).toEqual([])
+    expect(result.current.error).toBe(true)
+  })
+
+  it("chooseComboDir stores the folder and lists it; cancelling changes nothing", async () => {
+    const { result } = renderHook(() => useComboFiles())
+    vi.mocked(open).mockResolvedValueOnce(null as never)
+    await act(async () => { await result.current.chooseComboDir() })
+    expect(localStorage.getItem(COMBO_DIR_KEY)).toBeNull()
+
+    vi.mocked(open).mockResolvedValueOnce(DIR as never)
+    invokeMock.mockResolvedValue(FILES)
+    await act(async () => { await result.current.chooseComboDir() })
+    expect(result.current.comboDir).toBe(DIR)
+    expect(result.current.comboFiles).toEqual(FILES)
   })
 
   it("refreshComboFiles picks up a newly set combo dir", async () => {

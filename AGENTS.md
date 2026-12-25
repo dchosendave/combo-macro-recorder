@@ -34,7 +34,7 @@ Release Please derives SemVer bumps from Conventional Commits on `main` and main
 
 - Real key injection (`enigo`, SendInput) and global hotkeys work **only on Windows**; on Wayland/Linux they're OS-blocked. If the target game runs elevated, the app must run as administrator too (UIPI).
 - Global shortcuts → Rust plugin handler emits `macro-hotkey {hotkeyId,state}` → frontend subscribes (`src/hotkeys/use-global-hotkeys.ts`). Preserve press/release semantics when adding modes.
-- Window is borderless (`decorations: false`, min 660x720) with a custom title bar in `src/app/title-bar.tsx`; drag region handled in CSS.
+- Window is borderless (`decorations: false`, default 860x620, min 700x560) with a custom title bar in `src/app/title-bar.tsx`; drag region handled in CSS.
 
 ## Change impact map
 
@@ -47,7 +47,7 @@ Release Please derives SemVer bumps from Conventional Commits on `main` and main
 | Runner state | session IDs, frontend command queue, compact mode, stop cleanup, ADR 0001 |
 | Combo format | version/import compatibility, dirty baseline, recovery, tests, format docs, ADR |
 | Recorder keys | picker vs internal vocabulary, normalizer, recorder, parser, injector, reliability QA |
-| UI layout | 660x720 minimum, collapsed sidebar, overflow endpoints, manual QA |
+| UI layout | 700x560 minimum, static tab row (no sidebar), overflow endpoints, manual QA |
 | Tauri plugin/permission | capabilities, Rust/frontend dependencies, CSP/security docs, packaged build |
 
 ## Documentation policy

@@ -28,14 +28,18 @@ import { useSettings } from "@/app/use-settings"
 import { useWindowFit } from "@/app/use-window-fit"
 import { useMacroRunner } from "@/runner/use-macro-runner"
 import { toRunnerInputs } from "@/runner/runner-inputs"
+import { describeRunBlocker } from "@/shared/run-validation"
 import { useCompactMode } from "@/runner/use-compact-mode"
 import { useComboFile } from "@/combo-file/use-combo-file"
 import { useRecentFiles } from "@/combo-file/use-recent-files"
 import { useComboFiles } from "@/combo-file/use-combo-files"
 import { useFirstRun } from "@/app/use-first-run"
+import { bindingLabel, comboName, sameComboPath } from "@/hotkeys/hotkey-mapping"
 import { useGlobalHotkeys } from "@/hotkeys/use-global-hotkeys"
 import { codeToLabel } from "@/shared/keycodes"
-import type { AutoStopConfig } from "@/shared/types"
+import { loadAlwaysOnTop } from "@/shared/persistence"
+import type { AutoStopConfig, HotkeyBinding } from "@/shared/types"
+import { BLOCKED_INPUT_MESSAGE, checkInputAccess } from "@/settings/use-input-access"
 import "./App.css"
 
 const AUTO_STOP_KEY = "combo-macro-auto-stop"
@@ -46,7 +50,7 @@ function App() {
   const { compactMode, compactCorner, setCompactCorner, enterCompact, exitCompact } = useCompactMode()
   useWindowFit()
   useEffect(() => {
-    void getCurrentWindow().setAlwaysOnTop(localStorage.getItem("combo-macro-always-on-top") === "true")
+    void getCurrentWindow().setAlwaysOnTop(loadAlwaysOnTop())
       .catch((error) => toast.error(`Always on top failed: ${error}`))
   }, [])
 
@@ -66,22 +70,36 @@ function App() {
     try {
       const saved = localStorage.getItem(AUTO_STOP_KEY)
       if (saved) {
-        const parsed = JSON.parse(saved) as AutoStopConfig
+        const parsed = JSON.parse(saved) as Partial<AutoStopConfig> | null
         return {
-          enabled: !!parsed.enabled,
-          gameProcess: typeof parsed.gameProcess === "string" ? parsed.gameProcess : "",
+          enabled: !!parsed?.enabled,
+          gameProcess: typeof parsed?.gameProcess === "string" ? parsed.gameProcess : "",
+          onFocusLoss: parsed?.onFocusLoss === "pause" ? "pause" : "stop",
         }
       }
     } catch {
       // corrupted value — fall through to the default
     }
-    return { enabled: false, gameProcess: "" }
+    return { enabled: false, gameProcess: "", onFocusLoss: "stop" }
   })
 
   const setAutoStop = useCallback((value: AutoStopConfig) => {
     setAutoStopState(value)
     localStorage.setItem(AUTO_STOP_KEY, JSON.stringify(value))
   }, [])
+
+  // Windows silently drops input aimed at an elevated game; say so at the
+  // moment it matters instead of letting a run look healthy but do nothing.
+  const autoStopRef = useRef(autoStop)
+  autoStopRef.current = autoStop
+  const handleStart = useCallback(() => {
+    enterCompact()
+    const game = autoStopRef.current.gameProcess.trim()
+    if (!game) return
+    void checkInputAccess(game).then((access) => {
+      if (access?.blocked) toast.warning(BLOCKED_INPUT_MESSAGE, { duration: 10000 })
+    })
+  }, [enterCompact])
 
   const handleStop = useCallback(() => {
     exitCompact()
@@ -90,6 +108,7 @@ function App() {
 
   const {
     anyRunning,
+    paused,
     potionsRunning,
     skillsRunning,
     elapsed,
@@ -106,7 +125,7 @@ function App() {
     skillsCanRun: settings.skillsCanRun,
     skillsConfig: settings.skillsConfig,
     autoStop,
-    onStart: enterCompact,
+    onStart: handleStart,
     onStop: handleStop,
   })
 
@@ -146,6 +165,7 @@ function App() {
     requestOpen,
     requestNew,
     requestOpenPath,
+    followPath,
     confirmDiscard,
     cancelDiscard,
     confirmRecovery,
@@ -180,8 +200,16 @@ function App() {
     })()
   }, [tryAutoLoad, startupChecked, markTutorialSeen])
 
-  const runningProfileIndex = settings.hotkeys.findIndex((profile) => profile.id === runningProfileIdRef.current)
-  const runningProfileName = runningProfileIndex >= 0 ? `Hotkey ${runningProfileIndex + 1}` : null
+  const runningProfile = settings.hotkeys.find((profile) => profile.id === runningProfileIdRef.current)
+  const runningProfileName = runningProfile ? bindingLabel(runningProfile) : null
+
+  // Only a key that really stops this run: the running Toggle profile's, the
+  // live-editor Toggle's for a run started from the editor, or emergency stop.
+  const isToggle = (profile?: HotkeyBinding) => !!profile && (profile.mode ?? "toggle") === "toggle"
+  const stopHotkey = (isToggle(runningProfile) ? runningProfile?.hotkey : "")
+    || settings.hotkeys.find((profile) => isToggle(profile) && !profile.comboPath && profile.hotkey)?.hotkey
+    || settings.hotkeys.find((profile) => profile.mode === "stop" && profile.hotkey)?.hotkey
+    || emergencyHotkey
 
   const handleStartupOpen = useCallback(async () => {
     const ok = await openFile()
@@ -214,7 +242,23 @@ function App() {
   }, [settings, stopAll, newCombo, isProcessing])
 
   const [activeTab, setActiveTab] = useState<"combo" | "profiles" | "settings">("combo")
-  const [innerTab, setInnerTab] = useState<"potions" | "skills">("potions")
+  const [innerTab, setInnerTab] = useState<"potions" | "skills">("skills")
+
+  // Any discard prompt then appears over the unsaved steps it is about.
+  const handleEditCombo = useCallback((path: string) => {
+    setActiveTab("combo")
+    setInnerTab("skills")
+    if (!currentFilePath || !sameComboPath(currentFilePath, path)) requestOpenPath(path)
+  }, [currentFilePath, requestOpenPath])
+
+  // The combo just put on a hotkey becomes the one being edited, so changes
+  // meant for it are not saved into whichever file happened to be open.
+  const handleAssignCombo = useCallback((path: string, shortcut: string) => {
+    settings.assignComboHotkey(path, shortcut)
+    if (followPath(path)) return
+    const editing = currentFilePath ? comboName(currentFilePath) : "an untitled combo"
+    toast.info(`Key set. You are still editing ${editing}, which has unsaved changes.`)
+  }, [settings.assignComboHotkey, followPath, currentFilePath])
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Tab") {
@@ -236,7 +280,8 @@ function App() {
         skillsCycles={skillsCycles}
         potionsActive={potionsRunning}
         skillsActive={skillsRunning}
-        hotkey={codeToLabel(settings.hotkey)}
+        paused={paused}
+        hotkey={stopHotkey ? codeToLabel(stopHotkey) : ""}
         profileName={runningProfileName}
         onStop={() => { void stopAll() }}
         onExpand={() => { void exitCompact() }}
@@ -249,12 +294,14 @@ function App() {
       <TitleBar onRequestClose={handleRequestClose} />
       <AppHeader
         running={anyRunning}
+        paused={paused}
         elapsed={elapsed}
         fileName={currentFilePath}
         isDirty={isDirty}
         isProcessing={isProcessing}
         lastSavedAt={lastSavedAt}
         canRun={settings.canRun}
+        runBlocker={describeRunBlocker(settings)}
         compactMode={compactMode}
         lastStopReason={lastStopReason}
         onToggleRunning={toggleRunning}
@@ -301,8 +348,6 @@ function App() {
               />
             ) : (
               <SkillsTab
-                enabled={settings.skillsEnabled}
-                setEnabled={settings.setSkillsEnabled}
                 steps={settings.skillSteps}
                 onSetSteps={settings.setSkillSteps}
                 onAddKeydown={settings.addSkillKeydown}
@@ -335,6 +380,16 @@ function App() {
                 hasComboFile={currentFilePath !== null}
                 activeRunStepIndex={runningProfileIdRef.current ? null : activeSkillStepIndex}
                 runnerActive={anyRunning}
+                assignHotkey={{
+                  path: currentFilePath,
+                  isDirty,
+                  busy: isProcessing,
+                  hotkeys: settings.hotkeys,
+                  emergencyHotkey,
+                  onSave: saveFile,
+                  onAssign: settings.assignComboHotkey,
+                  onUnassign: settings.unassignComboHotkey,
+                }}
               />
             )
           ) : activeTab === "profiles" ? (
@@ -344,14 +399,12 @@ function App() {
               registrationStatus={registrationStatus}
               registrationError={registrationError}
               unavailablePaths={unavailablePaths}
-              onAddHotkey={settings.addHotkey}
-              onDeleteHotkey={settings.deleteHotkey}
+              currentFilePath={currentFilePath}
+              busy={isProcessing}
+              onEditCombo={handleEditCombo}
+              onAssignCombo={handleAssignCombo}
+              onUnassignCombo={settings.unassignComboHotkey}
               onUpdateHotkey={settings.updateHotkeyBinding}
-              onUpdatePath={settings.updateHotkeyPath}
-              onUpdateMode={settings.updateHotkeyMode}
-              onUpdateCyclePaths={settings.updateHotkeyCyclePaths}
-              onMoveHotkeyUp={settings.moveHotkeyUp}
-              onMoveHotkeyDown={settings.moveHotkeyDown}
             />
           ) : (
             <SettingsTab

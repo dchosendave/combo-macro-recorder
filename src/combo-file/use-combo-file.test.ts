@@ -5,7 +5,7 @@ import { invokeMock, toastMock } from "@/test/tauri-utils"
 import { exportComboToString } from "@/combo-file/combo-io"
 import { defaultPotionConfig, defaultSkillConfig } from "@/shared/defaults"
 import type { CurrentCombo } from "@/shared/types"
-import { useComboFile } from "@/combo-file/use-combo-file"
+import { useComboFile, withJsonExtension } from "@/combo-file/use-combo-file"
 
 const LAST_PATH_KEY = "combo-macro-last-path"
 const AUTO_LOAD_KEY = "combo-macro-auto-load"
@@ -42,7 +42,7 @@ describe("useComboFile", () => {
     const deferred = Promise.withResolvers<void>()
     saveMock.mockResolvedValue(PATH)
     invokeMock.mockImplementation((command) => command === "save_file" ? deferred.promise : Promise.resolve(undefined))
-    let saving!: Promise<void>
+    let saving!: Promise<string | null>
     await act(async () => { saving = hook.result.current.saveFile() })
     await act(async () => { hook.result.current.requestNew(); await hook.result.current.saveFile() })
     expect(applyCombo).not.toHaveBeenCalled()
@@ -88,6 +88,18 @@ describe("useComboFile", () => {
     rerender()
     expect(hook.result.current.isDirty).toBe(false)
     expect(applyCombo).not.toHaveBeenCalled()
+  })
+
+  it("appends .json when the save dialog returns a bare file name", async () => {
+    const { hook, onSave } = setup()
+    saveMock.mockResolvedValue("C:\combos\boss")
+    await act(async () => {
+      await hook.result.current.saveFileAs()
+    })
+    expect(invokeMock).toHaveBeenCalledWith("save_file", expect.objectContaining({ path: "C:\combos\boss.json" }))
+    expect(onSave).toHaveBeenCalledWith("C:\combos\boss.json")
+    expect(withJsonExtension("C:\a.JSON")).toBe("C:\a.JSON")
+    expect(withJsonExtension("C:\a.txt")).toBe("C:\a.txt.json")
   })
 
   it("requestOpen while dirty defers the dialog until discard is confirmed or cancelled", () => {
@@ -256,7 +268,7 @@ describe("useComboFile", () => {
       content: exportComboToString(combo),
     })
     expect(onSave).toHaveBeenCalledWith(PATH)
-    expect(toastMock.success).toHaveBeenCalledWith("Saved")
+    expect(toastMock.success).toHaveBeenCalledWith("Saved", { id: "saved" })
   })
 
   it("Ctrl+S without a current path shows the save dialog", async () => {
@@ -442,5 +454,39 @@ describe("useComboFile", () => {
     expect(openMock).not.toHaveBeenCalled()
     expect(invokeMock).not.toHaveBeenCalled()
     expect(hook.result.current.currentFilePath).toBeNull()
+  })
+
+  it("followPath opens another combo when clean", async () => {
+    const { hook } = setup()
+    invokeMock.mockResolvedValueOnce(OPENED_CONTENT)
+    let followed = false
+    await act(async () => { followed = hook.result.current.followPath(PATH) })
+    expect(followed).toBe(true)
+    expect(hook.result.current.currentFilePath).toBe(PATH)
+  })
+
+  it("followPath keeps unsaved edits without prompting", async () => {
+    const { combo, applyCombo, hook, rerender } = setup()
+    combo.potions.delayMs = "200"
+    rerender()
+    let followed = true
+    await act(async () => { followed = hook.result.current.followPath(PATH) })
+    expect(followed).toBe(false)
+    expect(hook.result.current.pendingAction).toBeNull()
+    expect(invokeMock).not.toHaveBeenCalled()
+    expect(applyCombo).not.toHaveBeenCalled()
+  })
+
+  it("followPath does not reload the combo that is already open", async () => {
+    const { hook } = setup()
+    invokeMock.mockResolvedValueOnce(OPENED_CONTENT)
+    await act(async () => { await hook.result.current.openPath(PATH) })
+    invokeMock.mockClear()
+    // The mocked editor never applied the file, so it counts as unsaved here.
+    expect(hook.result.current.isDirty).toBe(true)
+    let followed = false
+    await act(async () => { followed = hook.result.current.followPath("c:/combos/A.json") })
+    expect(followed).toBe(true)
+    expect(invokeMock).not.toHaveBeenCalled()
   })
 })

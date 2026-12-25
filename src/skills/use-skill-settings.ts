@@ -9,7 +9,6 @@ import type {
 } from "@/shared/types"
 
 export function useSkillSettings(initial: SkillConfig) {
-  const [skillsEnabled, setSkillsEnabled] = useState(initial.enabled)
   const [holdRightClick, setHoldRightClick] = useState(initial.holdRightClick)
   const {
     value: skillSteps,
@@ -77,7 +76,6 @@ export function useSkillSettings(initial: SkillConfig) {
   }, [])
 
   const apply = useCallback((config: SkillConfig) => {
-    setSkillsEnabled(config.enabled)
     setHoldRightClick(config.holdRightClick)
     setSkillSteps(config.steps)
     setLabelStyle(config.labelStyle)
@@ -88,7 +86,8 @@ export function useSkillSettings(initial: SkillConfig) {
 
   const persisted = useMemo<SkillConfig>(
     () => ({
-      enabled: skillsEnabled,
+      // Written for older versions, which still honor the flag.
+      enabled: true,
       holdRightClick,
       steps: skillSteps,
       labelStyle,
@@ -96,7 +95,7 @@ export function useSkillSettings(initial: SkillConfig) {
       repeatCount: skillsRepeatCount,
       ...(playbackSpeed === "1" ? {} : { playbackSpeed }),
     }),
-    [skillsEnabled, holdRightClick, skillSteps, labelStyle, skillsRepeatMode, skillsRepeatCount, playbackSpeed],
+    [holdRightClick, skillSteps, labelStyle, skillsRepeatMode, skillsRepeatCount, playbackSpeed],
   )
 
   // Can-run gating + backend config come from the shared derivation, so
@@ -109,7 +108,6 @@ export function useSkillSettings(initial: SkillConfig) {
   const skillsConfig = derivation.config
 
   return {
-    skillsEnabled, setSkillsEnabled,
     holdRightClick, setHoldRightClick,
     skillSteps, setSkillSteps,
     addSkillKeydown, addSkillKeyup, addSkillDelay,

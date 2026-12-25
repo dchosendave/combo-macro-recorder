@@ -4,10 +4,13 @@ export type StepLabelStyle = "abbreviation" | "icon"
 export type CompactCorner = "auto" | "top-right" | "top-left" | "bottom-right" | "bottom-left"
 export type HotkeyMode = "toggle" | "hold" | "start" | "stop" | "cycle"
 
-/** Auto-stop-on-focus-loss: stops the macro when the configured game window loses focus. `gameProcess` is the game's executable name (e.g. `main.exe`); an empty name disables matching. */
+export type FocusLossAction = "stop" | "pause"
+
+/** Game-focus guard: reacts when the configured game window loses focus. `gameProcess` is the game's executable name (e.g. `main.exe`); an empty name disables matching. `onFocusLoss` stops the run, or pauses it (waiting for the game before the first key) and resumes when the game is focused again. */
 export type AutoStopConfig = {
   enabled: boolean
   gameProcess: string
+  onFocusLoss: FocusLossAction
 }
 
 export type SkillStep = (

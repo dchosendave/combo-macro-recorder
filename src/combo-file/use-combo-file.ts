@@ -3,11 +3,17 @@ import { invoke } from "@tauri-apps/api/core"
 import { open, save } from "@tauri-apps/plugin-dialog"
 import { toast } from "sonner"
 import { exportComboToString, importComboFromString } from "@/combo-file/combo-io"
+import { sameComboPath } from "@/hotkeys/hotkey-mapping"
 import { defaultPotionConfig, defaultSkillConfig } from "@/shared/defaults"
 import type { CurrentCombo } from "@/shared/types"
 
 const EMPTY_BASELINE = exportComboToString({ potions: defaultPotionConfig(), skills: defaultSkillConfig() })
 const LAST_PATH_KEY = "combo-macro-last-path"
+
+/** The native file commands only accept `.json` combos; append it when the save dialog returned a bare name. */
+export function withJsonExtension(path: string): string {
+  return /\.json$/i.test(path) ? path : `${path}.json`
+}
 
 type UseComboFileArgs = {
   getCombo: () => CurrentCombo
@@ -126,41 +132,47 @@ export function useComboFile({ getCombo, applyCombo, onSave, onOpened, onOpenFai
     [],
   )
 
-  const saveFile = useCallback(async () => {
-    if (!beginOperation()) return
+  const saveFile = useCallback(async (): Promise<string | null> => {
+    if (!beginOperation()) return null
     try {
       const existing = currentFilePathRef.current
       if (existing) {
         await saveToPath(existing)
-        toast.success("Saved")
-        return
+        toast.success("Saved", { id: "saved" })
+        return existing
       }
       const path = await save({
         defaultPath: "combo.json",
         filters: [{ name: "JSON", extensions: ["json"] }],
       })
-      if (!path) return
-      await saveToPath(path)
-      toast.success("Saved")
+      if (!path) return null
+      const target = withJsonExtension(path)
+      await saveToPath(target)
+      toast.success("Saved", { id: "saved" })
+      return target
     } catch (e) {
       toast.error(`Save failed: ${e}`)
+      return null
     } finally {
       endOperation()
     }
   }, [saveToPath, beginOperation, endOperation])
 
-  const saveFileAs = useCallback(async () => {
-    if (!beginOperation()) return
+  const saveFileAs = useCallback(async (): Promise<string | null> => {
+    if (!beginOperation()) return null
     try {
       const path = await save({
         defaultPath: "combo.json",
         filters: [{ name: "JSON", extensions: ["json"] }],
       })
-      if (!path) return
-      await saveToPath(path)
-      toast.success("Saved")
+      if (!path) return null
+      const target = withJsonExtension(path)
+      await saveToPath(target)
+      toast.success("Saved", { id: "saved" })
+      return target
     } catch (e) {
       toast.error(`Save failed: ${e}`)
+      return null
     } finally {
       endOperation()
     }
@@ -253,6 +265,15 @@ export function useComboFile({ getCombo, applyCombo, onSave, onOpened, onOpenFai
     openPath(path)
   }, [isDirty, openPath])
 
+  /** Opens `path` without ever prompting: returns `false`, leaving the editor alone, when another combo has unsaved changes. */
+  const followPath = useCallback((path: string): boolean => {
+    const current = currentFilePathRef.current
+    if (current && sameComboPath(current, path)) return true
+    if (isDirty) return false
+    void openPath(path)
+    return true
+  }, [isDirty, openPath])
+
   const tryAutoLoad = useCallback(async (): Promise<boolean> => {
     const autoLoad = localStorage.getItem("combo-macro-auto-load") !== "false"
     const lastPath = localStorage.getItem(LAST_PATH_KEY)
@@ -289,7 +310,7 @@ export function useComboFile({ getCombo, applyCombo, onSave, onOpened, onOpenFai
     isDirty, isProcessing, lastSavedAt,
     pendingAction,
     pendingRecovery,
-    requestOpen, requestNew, requestOpenPath,
+    requestOpen, requestNew, requestOpenPath, followPath,
     confirmDiscard, cancelDiscard,
     confirmRecovery, cancelRecovery,
     tryAutoLoad,

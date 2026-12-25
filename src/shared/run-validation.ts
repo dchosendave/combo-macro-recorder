@@ -82,7 +82,8 @@ export function derivePotionRun(p: PotionConfig): PotionRunDerivation {
 
 /**
  * Derives skills run eligibility + backend config.
- * Rules: runs if `enabled && ≥1 keydown step &&` no repeat error.
+ * Rules: runs if it has ≥1 enabled keydown step and no key, delay, or repeat
+ * error. The stored `enabled` flag is ignored: Skills runs whenever it has steps.
  * Delay steps clamp to ≥0 ms; repeat counts clamp to `[MIN_REPEAT, MAX_REPEAT]`.
  */
 export function deriveSkillRun(s: SkillConfig): SkillRunDerivation {
@@ -108,11 +109,57 @@ export function deriveSkillRun(s: SkillConfig): SkillRunDerivation {
   }
 
   return {
-    canRun: s.enabled && enabledSteps.some((step) => step.type === "keydown") && !repeatError && !keyError && !delayError,
+    canRun: enabledSteps.some((step) => step.type === "keydown") && !repeatError && !keyError && !delayError,
     delayError,
     repeatError,
     keyError,
     unmatchedKeydowns: analysis.unmatchedKeydowns,
     config,
   }
+}
+
+/**
+ * Potion keys that the skill steps also press. Rust rejects such a start
+ * (two channels would fight over one key); surfacing it here lets the editor
+ * explain the problem before Run instead of after.
+ */
+export function findChannelKeyOverlap(potions: PotionsRunConfig, skills: SkillsRunConfig): string[] {
+  const potionKeys = (Object.keys(potions.keys) as PotionKey[]).filter((key) => potions.keys[key])
+  const skillKeys = new Set(
+    skills.steps.flatMap((step) => step.type === "delay" ? [] : [step.key.trim().toLowerCase()]),
+  )
+  return potionKeys.filter((key) => skillKeys.has(key)).map((key) => key.toUpperCase())
+}
+
+export type RunBlockerInput = {
+  potionsEnabled: boolean
+  potionsCanRun: boolean
+  potionsDelayError: boolean
+  potionsRepeatError: boolean
+  potionsConfig: PotionsRunConfig
+  skillsCanRun: boolean
+  skillsKeyError: boolean
+  skillsDelayError: boolean
+  skillsRepeatError: boolean
+  skillsConfig: SkillsRunConfig
+}
+
+/** Human-readable reason the editor's Run would fail, or `null` when it can run. */
+export function describeRunBlocker(s: RunBlockerInput): string | null {
+  if (s.potionsCanRun && s.skillsCanRun) {
+    const overlap = findChannelKeyOverlap(s.potionsConfig, s.skillsConfig)
+    if (overlap.length > 0) {
+      return `${overlap.join(", ")} ${overlap.length === 1 ? "is" : "are"} used by both Potions and Skills — remove the overlap or disable one channel`
+    }
+  }
+  if (s.potionsCanRun || s.skillsCanRun) return null
+  if (s.potionsEnabled) {
+    if (!Object.values(s.potionsConfig.keys).some(Boolean)) return "Potions: select at least one key"
+    if (s.potionsDelayError) return `Potions: hold delay must be ${MIN_DELAY}–${MAX_DELAY} ms`
+    if (s.potionsRepeatError) return `Potions: repeat count must be ${MIN_REPEAT}–${MAX_REPEAT}`
+  }
+  if (s.skillsKeyError) return "Skills: a step has a missing or unsupported key"
+  if (s.skillsDelayError) return "Skills: a delay is invalid or longer than one day"
+  if (s.skillsRepeatError) return `Skills: repeat count must be ${MIN_REPEAT}–${MAX_REPEAT}`
+  return "Add a KeyDown step to Skills or turn on Potions to run"
 }

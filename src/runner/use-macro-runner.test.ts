@@ -37,7 +37,7 @@ function renderRunner(props?: Partial<Parameters<typeof useMacroRunner>[0]>) {
       potionsConfig: POTIONS_ONLY.potionsConfig,
       skillsCanRun: false,
       skillsConfig: POTIONS_ONLY.skillsConfig,
-      autoStop: { enabled: false, gameProcess: "" },
+      autoStop: { enabled: false, gameProcess: "", onFocusLoss: "stop" },
       onStart,
       onStop,
       ...props,
@@ -115,7 +115,7 @@ describe("useMacroRunner", () => {
     expect(invokeMock).toHaveBeenCalledWith("start_combo", {
       potions: POTIONS_ONLY.potionsConfig,
       skills: null,
-      autoStop: { enabled: false, gameProcess: "" },
+      autoStop: { enabled: false, gameProcess: "", onFocusLoss: "stop" },
     })
     expect(result.current.potionsRunning).toBe(true)
     expect(result.current.skillsRunning).toBe(false)
@@ -187,7 +187,7 @@ describe("useMacroRunner", () => {
     expect(invokeMock).toHaveBeenCalledWith("start_combo", {
       potions: POTIONS_ONLY.potionsConfig,
       skills: POTIONS_ONLY.skillsConfig,
-      autoStop: { enabled: false, gameProcess: "" },
+      autoStop: { enabled: false, gameProcess: "", onFocusLoss: "stop" },
     })
   })
 
@@ -280,12 +280,12 @@ describe("useMacroRunner", () => {
   })
 
   it("forwards the autoStop config into start_combo", async () => {
-    const { result } = renderRunner({ autoStop: { enabled: true, gameProcess: "main.exe" } })
+    const { result } = renderRunner({ autoStop: { enabled: true, gameProcess: "main.exe", onFocusLoss: "stop" } })
     await act(async () => { await result.current.startCombo(POTIONS_ONLY) })
     expect(invokeMock).toHaveBeenCalledWith("start_combo", {
       potions: POTIONS_ONLY.potionsConfig,
       skills: null,
-      autoStop: { enabled: true, gameProcess: "main.exe" },
+      autoStop: { enabled: true, gameProcess: "main.exe", onFocusLoss: "stop" },
     })
   })
 
@@ -303,5 +303,47 @@ describe("useMacroRunner", () => {
     expect(result.current.skillsRunning).toBe(false)
     expect(onStop).toHaveBeenCalledTimes(1)
     expect(toastMock.info).toHaveBeenCalledWith("Stopped: game window lost focus")
+  })
+
+  it("tracks pause-mode waiting and resume without stopping or counting paused time", async () => {
+    vi.useFakeTimers()
+    const { result, onStop } = renderRunner()
+    invokeMock.mockResolvedValueOnce({ ...RUNNING_POTIONS, paused: true })
+    await act(async () => { await result.current.startCombo(POTIONS_ONLY) })
+    expect(result.current.anyRunning).toBe(true)
+    expect(result.current.paused).toBe(true)
+    act(() => { vi.advanceTimersByTime(3000) })
+    expect(result.current.elapsed).toBe(0)
+
+    await act(async () => { await fireTauriEvent("macro-paused", { sessionId: 1, paused: false }) })
+    expect(result.current.paused).toBe(false)
+    act(() => { vi.advanceTimersByTime(2000) })
+    expect(result.current.elapsed).toBe(2)
+
+    // Stale sessions are ignored.
+    await act(async () => { await fireTauriEvent("macro-paused", { sessionId: 0, paused: true }) })
+    expect(result.current.paused).toBe(false)
+
+    await act(async () => { await fireTauriEvent("macro-paused", { sessionId: 1, paused: true }) })
+    expect(result.current.paused).toBe(true)
+    expect(result.current.potionsRunning).toBe(true)
+    expect(onStop).not.toHaveBeenCalled()
+
+    await act(async () => { await result.current.stopAll() })
+    expect(result.current.paused).toBe(false)
+  })
+
+  it("keeps a resume that arrives before the start response", async () => {
+    const { result } = renderRunner()
+    const deferred = Promise.withResolvers<typeof RUNNING_POTIONS & { paused: boolean }>()
+    invokeMock.mockImplementation((command) => command === "start_combo" ? deferred.promise : Promise.resolve(STOPPED))
+    let start!: Promise<boolean>
+    act(() => { start = result.current.startCombo(POTIONS_ONLY) })
+    await act(async () => { await fireTauriEvent("macro-paused", { sessionId: 1, paused: false }) })
+    await act(async () => {
+      deferred.resolve({ ...RUNNING_POTIONS, paused: true })
+      await start
+    })
+    expect(result.current.paused).toBe(false)
   })
 })
