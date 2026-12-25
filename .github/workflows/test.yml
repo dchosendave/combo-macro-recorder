@@ -51,5 +51,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          # Its cleanup empties cargo/bin before the audit step caches cargo-audit from there.
+          cache-bin: false
       - name: Backend tests
         run: cargo test --locked
