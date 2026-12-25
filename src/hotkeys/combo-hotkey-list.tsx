@@ -1,11 +1,12 @@
 import { useState } from "react"
 import { FileJson, FolderOpen, Keyboard, X } from "lucide-react"
+import { Badge } from "@/shared/components/ui/badge"
 import { Button } from "@/shared/components/ui/button"
 import { Input } from "@/shared/components/ui/input"
 import { Kbd } from "@/shared/components/ui/kbd"
 import { codeToLabel } from "@/shared/keycodes"
 import type { useComboFiles } from "@/combo-file/use-combo-files"
-import { bindingLabel, findComboBinding, listComboRows, listOtherBindings } from "@/hotkeys/hotkey-mapping"
+import { bindingLabel, findComboBinding, listComboRows, listOtherBindings, sameComboPath } from "@/hotkeys/hotkey-mapping"
 import { useShortcutCapture } from "@/hotkeys/use-shortcut-capture"
 import type { HotkeyBinding } from "@/shared/types"
 
@@ -14,6 +15,8 @@ type ComboHotkeyListProps = {
   emergencyHotkey: string
   currentFilePath: string | null
   unavailablePaths: string[]
+  busy: boolean
+  onEdit: (path: string) => void
   onAssign: (path: string, shortcut: string) => void
   onUnassign: (path: string) => void
   onUpdateHotkey: (id: string, hotkey: string) => void
@@ -29,6 +32,10 @@ type Row = {
   unavailable: boolean
   binding?: HotkeyBinding
   isCombo: boolean
+  /** Open in the editor right now. */
+  editing: boolean
+  /** Opens the combo in the editor; absent for rows that are not a combo. */
+  edit?: () => void
   assign: (shortcut: string) => void
   clear: () => void
 }
@@ -42,7 +49,7 @@ const otherNote = (binding: HotkeyBinding) =>
 
 /** Every combo with its shortcut: press Set key, then a key, and it is mapped. */
 export function ComboHotkeyList({
-  hotkeys, emergencyHotkey, currentFilePath, unavailablePaths, onAssign, onUnassign, onUpdateHotkey, folder,
+  hotkeys, emergencyHotkey, currentFilePath, unavailablePaths, busy, onEdit, onAssign, onUnassign, onUpdateHotkey, folder,
 }: ComboHotkeyListProps) {
   const [query, setQuery] = useState("")
 
@@ -59,6 +66,8 @@ export function ComboHotkeyList({
       unavailable: unavailablePaths.includes(binding?.comboPath ?? row.path),
       binding,
       isCombo: true,
+      editing: !!currentFilePath && sameComboPath(currentFilePath, row.path),
+      edit: () => onEdit(row.path),
       assign: (shortcut) => onAssign(row.path, shortcut),
       clear: () => onUnassign(row.path),
     }
@@ -71,6 +80,7 @@ export function ComboHotkeyList({
     unavailable: false,
     binding,
     isCombo: false,
+    editing: false,
     assign: (shortcut) => onUpdateHotkey(binding.id, shortcut),
     clear: () => onUpdateHotkey(binding.id, ""),
   }))
@@ -118,7 +128,21 @@ export function ComboHotkeyList({
         return (
           <div key={row.key} className="flex items-center gap-2 border-b px-3 py-1 last:border-b-0">
             <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate" title={row.title}>{row.name}</span>
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              {row.edit ? (
+                <button
+                  type="button"
+                  className="min-w-0 cursor-pointer truncate rounded-sm text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:no-underline"
+                  title={`Edit ${row.title}`}
+                  aria-label={`Edit ${row.name}`}
+                  disabled={busy}
+                  onClick={row.edit}
+                >
+                  {row.name}
+                </button>
+              ) : <span className="min-w-0 truncate" title={row.title}>{row.name}</span>}
+              {row.editing && <Badge variant="secondary">Editing</Badge>}
+            </div>
             {row.unavailable
               ? <span className="shrink-0 text-xs text-destructive">File unavailable</span>
               : row.note && <span className="shrink-0 text-xs text-muted-foreground">{row.note}</span>}

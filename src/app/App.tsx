@@ -34,7 +34,7 @@ import { useComboFile } from "@/combo-file/use-combo-file"
 import { useRecentFiles } from "@/combo-file/use-recent-files"
 import { useComboFiles } from "@/combo-file/use-combo-files"
 import { useFirstRun } from "@/app/use-first-run"
-import { bindingLabel } from "@/hotkeys/hotkey-mapping"
+import { bindingLabel, comboName, sameComboPath } from "@/hotkeys/hotkey-mapping"
 import { useGlobalHotkeys } from "@/hotkeys/use-global-hotkeys"
 import { codeToLabel } from "@/shared/keycodes"
 import { loadAlwaysOnTop } from "@/shared/persistence"
@@ -165,6 +165,7 @@ function App() {
     requestOpen,
     requestNew,
     requestOpenPath,
+    followPath,
     confirmDiscard,
     cancelDiscard,
     confirmRecovery,
@@ -242,6 +243,22 @@ function App() {
 
   const [activeTab, setActiveTab] = useState<"combo" | "profiles" | "settings">("combo")
   const [innerTab, setInnerTab] = useState<"potions" | "skills">("skills")
+
+  // Any discard prompt then appears over the unsaved steps it is about.
+  const handleEditCombo = useCallback((path: string) => {
+    setActiveTab("combo")
+    setInnerTab("skills")
+    if (!currentFilePath || !sameComboPath(currentFilePath, path)) requestOpenPath(path)
+  }, [currentFilePath, requestOpenPath])
+
+  // The combo just put on a hotkey becomes the one being edited, so changes
+  // meant for it are not saved into whichever file happened to be open.
+  const handleAssignCombo = useCallback((path: string, shortcut: string) => {
+    settings.assignComboHotkey(path, shortcut)
+    if (followPath(path)) return
+    const editing = currentFilePath ? comboName(currentFilePath) : "an untitled combo"
+    toast.info(`Key set. You are still editing ${editing}, which has unsaved changes.`)
+  }, [settings.assignComboHotkey, followPath, currentFilePath])
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Tab") {
@@ -383,7 +400,9 @@ function App() {
               registrationError={registrationError}
               unavailablePaths={unavailablePaths}
               currentFilePath={currentFilePath}
-              onAssignCombo={settings.assignComboHotkey}
+              busy={isProcessing}
+              onEditCombo={handleEditCombo}
+              onAssignCombo={handleAssignCombo}
               onUnassignCombo={settings.unassignComboHotkey}
               onUpdateHotkey={settings.updateHotkeyBinding}
             />

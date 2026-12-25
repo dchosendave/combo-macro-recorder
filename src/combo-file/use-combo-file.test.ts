@@ -455,4 +455,38 @@ describe("useComboFile", () => {
     expect(invokeMock).not.toHaveBeenCalled()
     expect(hook.result.current.currentFilePath).toBeNull()
   })
+
+  it("followPath opens another combo when clean", async () => {
+    const { hook } = setup()
+    invokeMock.mockResolvedValueOnce(OPENED_CONTENT)
+    let followed = false
+    await act(async () => { followed = hook.result.current.followPath(PATH) })
+    expect(followed).toBe(true)
+    expect(hook.result.current.currentFilePath).toBe(PATH)
+  })
+
+  it("followPath keeps unsaved edits without prompting", async () => {
+    const { combo, applyCombo, hook, rerender } = setup()
+    combo.potions.delayMs = "200"
+    rerender()
+    let followed = true
+    await act(async () => { followed = hook.result.current.followPath(PATH) })
+    expect(followed).toBe(false)
+    expect(hook.result.current.pendingAction).toBeNull()
+    expect(invokeMock).not.toHaveBeenCalled()
+    expect(applyCombo).not.toHaveBeenCalled()
+  })
+
+  it("followPath does not reload the combo that is already open", async () => {
+    const { hook } = setup()
+    invokeMock.mockResolvedValueOnce(OPENED_CONTENT)
+    await act(async () => { await hook.result.current.openPath(PATH) })
+    invokeMock.mockClear()
+    // The mocked editor never applied the file, so it counts as unsaved here.
+    expect(hook.result.current.isDirty).toBe(true)
+    let followed = false
+    await act(async () => { followed = hook.result.current.followPath("c:/combos/A.json") })
+    expect(followed).toBe(true)
+    expect(invokeMock).not.toHaveBeenCalled()
+  })
 })

@@ -42,6 +42,7 @@ Validate the completed functional and compact-UI work on Windows, fix any reprod
 ## 2026-11-30 editing and mapping (branch `feat/motion-dynamics`, uncommitted)
 
 - The app opens on Skills, the step-editor lock is gone, and combos are mapped with Set key (Hotkeys) or Assign hotkey (Skills).
+- Combo names in Hotkeys open that combo for editing, and setting a key opens its combo unless there are unsaved changes.
 
 ## Recorded verification
 

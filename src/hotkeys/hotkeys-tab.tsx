@@ -12,6 +12,9 @@ type HotkeysTabProps = {
   registrationError?: string | null
   unavailablePaths?: string[]
   currentFilePath: string | null
+  /** A file operation is in flight, so another combo cannot be opened yet. */
+  busy: boolean
+  onEditCombo: (path: string) => void
   onAssignCombo: (path: string, shortcut: string) => void
   onUnassignCombo: (path: string) => void
   onUpdateHotkey: (id: string, hotkey: string) => void
@@ -24,6 +27,8 @@ export function HotkeysTab({
   registrationError = null,
   unavailablePaths = [],
   currentFilePath,
+  busy,
+  onEditCombo,
   onAssignCombo,
   onUnassignCombo,
   onUpdateHotkey,
@@ -58,6 +63,8 @@ export function HotkeysTab({
           emergencyHotkey={emergencyHotkey}
           currentFilePath={currentFilePath}
           unavailablePaths={unavailablePaths}
+          busy={busy}
+          onEdit={onEditCombo}
           onAssign={onAssignCombo}
           onUnassign={onUnassignCombo}
           onUpdateHotkey={onUpdateHotkey}

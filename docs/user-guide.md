@@ -74,6 +74,8 @@ The Hotkeys tab lists every combo in your combo folder, plus the open combo and 
 
 To map a combo, click **Set key** beside it and press a shortcut; it is assigned as Toggle when you release the key. Escape cancels. The X clears it. While setting a key, existing hotkeys do not start macros, and a taken key names its current owner. You can also use **Assign hotkey** in the Skills toolbar for the open combo; an untitled combo is saved first. A hotkey always runs the last saved version. Letters, digits, Space, and Enter without a modifier show a warning because Windows no longer passes them to the game while assigned.
 
+Click a combo's name to open it in the Skills editor; an **Editing** badge marks the one that is open. Setting a key here also opens that combo, so your next edits go to the file on the hotkey. If the open combo has unsaved changes, it stays open and a message says so. Running a hotkey never changes the editor.
+
 New mappings use Toggle. Hotkeys set up in earlier versions keep their run mode, and any without a combo of their own (Stop, Cycle, the combo open in the editor, or a second key for one combo) appear as extra rows. Their key can be changed or cleared; their mode and cycle list can no longer be edited. The modes are:
 
 - **Toggle** — start when stopped; stop when running.

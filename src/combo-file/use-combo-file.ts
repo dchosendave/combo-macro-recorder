@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { open, save } from "@tauri-apps/plugin-dialog"
 import { toast } from "sonner"
 import { exportComboToString, importComboFromString } from "@/combo-file/combo-io"
+import { sameComboPath } from "@/hotkeys/hotkey-mapping"
 import { defaultPotionConfig, defaultSkillConfig } from "@/shared/defaults"
 import type { CurrentCombo } from "@/shared/types"
 
@@ -264,6 +265,15 @@ export function useComboFile({ getCombo, applyCombo, onSave, onOpened, onOpenFai
     openPath(path)
   }, [isDirty, openPath])
 
+  /** Opens `path` without ever prompting: returns `false`, leaving the editor alone, when another combo has unsaved changes. */
+  const followPath = useCallback((path: string): boolean => {
+    const current = currentFilePathRef.current
+    if (current && sameComboPath(current, path)) return true
+    if (isDirty) return false
+    void openPath(path)
+    return true
+  }, [isDirty, openPath])
+
   const tryAutoLoad = useCallback(async (): Promise<boolean> => {
     const autoLoad = localStorage.getItem("combo-macro-auto-load") !== "false"
     const lastPath = localStorage.getItem(LAST_PATH_KEY)
@@ -300,7 +310,7 @@ export function useComboFile({ getCombo, applyCombo, onSave, onOpened, onOpenFai
     isDirty, isProcessing, lastSavedAt,
     pendingAction,
     pendingRecovery,
-    requestOpen, requestNew, requestOpenPath,
+    requestOpen, requestNew, requestOpenPath, followPath,
     confirmDiscard, cancelDiscard,
     confirmRecovery, cancelRecovery,
     tryAutoLoad,

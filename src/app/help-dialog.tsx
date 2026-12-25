@@ -64,7 +64,7 @@ export function HelpDialog({ open, onOpenChange }: HelpDialogProps) {
             <AccordionTrigger>Hotkeys</AccordionTrigger>
             <AccordionContent className="text-muted-foreground">
               In Hotkeys, click Set key beside a combo and press a shortcut. Press it in-game to
-              start the combo and again to stop it. Hotkeys from earlier versions keep their run mode.
+              start the combo and again to stop it. Click a combo name to edit it. Hotkeys from earlier versions keep their run mode.
             </AccordionContent>
           </AccordionItem>
 

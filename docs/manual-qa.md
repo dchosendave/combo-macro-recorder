@@ -54,6 +54,8 @@ Use this checklist before a release or after changes to Windows integration, lay
 
 - [ ] Set key on a combo row maps it as Toggle; releasing the key after assigning does not start the macro, and the next press does.
 - [ ] While setting a key, pressing another combo's hotkey names its owner and starts nothing; Escape, switching windows, and emergency stop cancel.
+- [ ] Clicking a combo name in Hotkeys opens it in Skills and the Editing badge follows it; with unsaved changes the discard prompt appears first, and Cancel keeps the edits.
+- [ ] Set key on another combo opens it while staying on Hotkeys; with unsaved changes the open combo stays, a message names it, and the key is still set.
 - [ ] Assign hotkey in Skills works for a saved combo, saves an untitled combo first, and does nothing if that save is cancelled.
 - [ ] The Hotkeys status is one small line; a combo without a key is not reported. The folder path shows as a monospace chip and truncates at 700 px.
 - [ ] Older Stop, Cycle, editor, and duplicate hotkeys appear as extra rows, still run, and can be cleared.
