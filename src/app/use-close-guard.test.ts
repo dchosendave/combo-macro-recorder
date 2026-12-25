@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { beforeEach, expect, it, vi } from "vitest"
 import { invokeMock } from "@/test/tauri-utils"
+import capability from "../../src-tauri/capabilities/default.json"
 import { useCloseGuard } from "./use-close-guard"
 
 beforeEach(() => { invokeMock.mockResolvedValue(undefined) })
@@ -30,4 +31,10 @@ it("protects native close, allows confirmed discard once, and blocks close durin
   await act(async () => { hook.result.current.confirmClose() })
   await act(async () => { await close() })
   expect(prevented).toHaveBeenCalledTimes(4)
+})
+
+// Tauri's onCloseRequested finishes an allowed close by calling destroy() from
+// JS; without the permission it is rejected and the window never closes.
+it("may destroy the window, which finishing a guarded close requires", () => {
+  expect(capability.permissions).toEqual(expect.arrayContaining(["core:window:allow-close", "core:window:allow-destroy"]))
 })
