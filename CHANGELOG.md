@@ -66,6 +66,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Combo file import degrading malformed `potions`/`skills` fields to defaults instead of leaking garbage or crashing.
 - `set_hotkeys` partially mutating registered shortcuts when a registration failed; it now re-registers removed keys (best-effort rollback) and returns the error without changing state.
 
+## [1.2.2](https://github.com/dchosendave/combo-macro-recorder/compare/v1.2.1...v1.2.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* run unsaved edits when a hotkey starts the open combo ([#13](https://github.com/dchosendave/combo-macro-recorder/issues/13)) ([4bd534e](https://github.com/dchosendave/combo-macro-recorder/commit/4bd534e67242bf67f62222f0d535dd293427bec0))
+
 ## [1.2.1](https://github.com/dchosendave/combo-macro-recorder/compare/v1.2.0...v1.2.1) (2026-12-25)
 
 
