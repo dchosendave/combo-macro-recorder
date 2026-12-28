@@ -56,6 +56,7 @@ Use this checklist before a release or after changes to Windows integration, lay
 - [ ] While setting a key, pressing another combo's hotkey names its owner and starts nothing; Escape, switching windows, and emergency stop cancel.
 - [ ] Clicking a combo name in Hotkeys opens it in Skills and the Editing badge follows it; with unsaved changes the discard prompt appears first, and Cancel keeps the edits.
 - [ ] Set key on another combo opens it while staying on Hotkeys; with unsaved changes the open combo stays, a message names it, and the key is still set.
+- [ ] Edit the open combo without saving and press its hotkey: the edits run and the Unsaved badge stays. Another combo's hotkey still runs its file.
 - [ ] Assign hotkey in Skills works for a saved combo, saves an untitled combo first, and does nothing if that save is cancelled.
 - [ ] The Hotkeys status is one small line; a combo without a key is not reported. The folder path shows as a monospace chip and truncates at 700 px.
 - [ ] Older Stop, Cycle, editor, and duplicate hotkeys appear as extra rows, still run, and can be cleared.

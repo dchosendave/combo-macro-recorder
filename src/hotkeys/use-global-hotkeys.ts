@@ -18,6 +18,8 @@ type UseGlobalHotkeysArgs = {
   startCombo: (inputs: RunnerInputs) => Promise<boolean> | void
   stopAll: () => Promise<boolean> | void
   runningProfileIdRef: MutableRefObject<string | null>
+  /** The editor's version of `path` when it is open with unsaved edits, else `null`. */
+  getUnsavedCombo?: (path: string) => CurrentCombo | null
 }
 
 export type HotkeyRegistrationStatus = "idle" | "pending" | "ready" | "error"
@@ -40,6 +42,7 @@ export function useGlobalHotkeys({
   startCombo,
   stopAll,
   runningProfileIdRef,
+  getUnsavedCombo,
 }: UseGlobalHotkeysArgs) {
   const [registrationStatus, setRegistrationStatus] = useState<HotkeyRegistrationStatus>("idle")
   const [registrationError, setRegistrationError] = useState<string | null>(null)
@@ -58,6 +61,9 @@ export function useGlobalHotkeys({
   startComboRef.current = startCombo
   const startCurrentComboRef = useRef(startCurrentCombo)
   startCurrentComboRef.current = startCurrentCombo
+
+  const getUnsavedComboRef = useRef(getUnsavedCombo)
+  getUnsavedComboRef.current = getUnsavedCombo
 
   const stopAllRef = useRef(stopAll)
   stopAllRef.current = stopAll
@@ -164,10 +170,14 @@ export function useGlobalHotkeys({
     }
   }, [comboPathsKey])  // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Unsaved edits to the open combo win over its file, so a press runs what the
+  // editor shows. They are never cached: discarding them must restore the file.
   // Serves the cached combo when the file is unchanged, otherwise re-reads it.
   // A missing file has no stamp, so it is re-read and fails instead of
   // running a deleted combo from memory.
   const loadCombo = async (path: string): Promise<CurrentCombo> => {
+    const unsaved = getUnsavedComboRef.current?.(path)
+    if (unsaved) return unsaved
     const cached = comboCacheRef.current.get(path)
     if (cached && cached.stamp !== null) {
       const stamp = await fileStamp(path)

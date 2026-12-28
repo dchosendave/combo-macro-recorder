@@ -5,6 +5,8 @@ import { exportComboToString } from "@/combo-file/combo-io"
 import { defaultPotionConfig, defaultSkillConfig } from "@/shared/defaults"
 import type { CurrentCombo, HotkeyBinding } from "@/shared/types"
 import { useSettings } from "./use-settings"
+import { sameComboPath } from "@/hotkeys/hotkey-mapping"
+import { toRunnerInputs } from "@/runner/runner-inputs"
 import { useComboFile } from "@/combo-file/use-combo-file"
 import { useGlobalHotkeys } from "@/hotkeys/use-global-hotkeys"
 
@@ -26,24 +28,30 @@ function comboWithHold(holdRightClick: boolean): CurrentCombo {
 }
 
 /** Wires the app's settings + combo-file + hotkey hooks together, with `onSave` invalidating the hotkey cache exactly as App.tsx does. */
-function useAppFlow(profile = PROFILE) {
+function useAppFlow(profile = PROFILE, startCombo = vi.fn()) {
   const settings = useSettings()
   const runningProfileIdRef = { current: null as string | null }
+  const unsavedRef = { current: (_path: string): CurrentCombo | null => null }
   const { clearCachedCombo } = useGlobalHotkeys({
     hotkeys: [profile],
     emergencyHotkey: "",
     onEmergencyStop: vi.fn(),
     toggleRunning: vi.fn(),
     startCurrentCombo: vi.fn(),
-    startCombo: vi.fn(),
+    startCombo,
     stopAll: vi.fn(),
     runningProfileIdRef,
+    getUnsavedCombo: (path) => unsavedRef.current(path),
   })
   const comboFile = useComboFile({
     getCombo: () => settings.buildSettings().current,
     applyCombo: settings.applyCombo,
     onSave: (path) => clearCachedCombo(path),
   })
+  unsavedRef.current = (path) =>
+    comboFile.isDirty && comboFile.currentFilePath && sameComboPath(comboFile.currentFilePath, path)
+      ? settings.buildSettings().current
+      : null
   return { settings, comboFile }
 }
 
@@ -117,4 +125,39 @@ describe("save → run → reload flow", () => {
   await act(async () => { await result.current.comboFile.saveFile() })
   expect(JSON.parse(files.get(PATH)!).skills.holdRightClick).toBe(false)
   expect(JSON.parse(files.get(pathB)!).skills.holdRightClick).toBe(true)
+})
+
+it("a hotkey runs the open combo's unsaved edits, and the file again once they are discarded", async () => {
+  const { mock, disk } = diskMock()
+  invokeMock.mockImplementation(mock)
+  localStorage.setItem(LAST_PATH_KEY, PATH)
+  const startCombo = vi.fn()
+  const { result } = renderHook(() => useAppFlow(PROFILE, startCombo))
+  await act(async () => { await result.current.comboFile.tryAutoLoad() })
+  const press = () => act(async () => { await fireTauriEvent("macro-hotkey", { hotkeyId: "p1", state: "pressed" }) })
+
+  act(() => result.current.settings.setHoldRightClick(false))
+  await press()
+  expect(startCombo).toHaveBeenLastCalledWith(toRunnerInputs(comboWithHold(false)))
+  expect(JSON.parse(disk()).skills.holdRightClick).toBe(true)
+  expect(result.current.comboFile.isDirty).toBe(true)
+
+  // A second Toggle press would stop the run, so end it first.
+  act(() => { window.dispatchEvent(new Event("macro-stop-requested")) })
+  await act(async () => { await result.current.comboFile.openPath(PATH) })
+  await press()
+  expect(startCombo).toHaveBeenCalledTimes(2)
+  expect(startCombo).toHaveBeenLastCalledWith(toRunnerInputs(comboWithHold(true)))
+})
+
+it("a hotkey for another combo ignores the editor's unsaved edits", async () => {
+  const { mock } = diskMock()
+  invokeMock.mockImplementation(mock)
+  localStorage.setItem(LAST_PATH_KEY, PATH)
+  const startCombo = vi.fn()
+  const { result } = renderHook(() => useAppFlow({ ...PROFILE, comboPath: "C:\\combos\\b.json" }, startCombo))
+  await act(async () => { await result.current.comboFile.tryAutoLoad() })
+  act(() => result.current.settings.setHoldRightClick(false))
+  await act(async () => { await fireTauriEvent("macro-hotkey", { hotkeyId: "p1", state: "pressed" }) })
+  expect(startCombo).toHaveBeenLastCalledWith(toRunnerInputs(comboWithHold(true)))
 })
