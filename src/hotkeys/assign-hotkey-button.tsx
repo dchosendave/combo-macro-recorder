@@ -8,7 +8,6 @@ import type { HotkeyBinding } from "@/shared/types"
 
 export type AssignHotkeyProps = {
   path: string | null
-  isDirty: boolean
   busy: boolean
   hotkeys: HotkeyBinding[]
   emergencyHotkey: string
@@ -19,7 +18,7 @@ export type AssignHotkeyProps = {
 }
 
 /** Maps a shortcut to the open combo. An untitled combo is saved first, because hotkeys run files. */
-export function AssignHotkeyButton({ path, isDirty, busy, hotkeys, emergencyHotkey, onSave, onAssign, onUnassign }: AssignHotkeyProps) {
+export function AssignHotkeyButton({ path, busy, hotkeys, emergencyHotkey, onSave, onAssign, onUnassign }: AssignHotkeyProps) {
   const { target, start, cancel } = useShortcutCapture({
     hotkeys,
     emergencyHotkey,
@@ -37,9 +36,7 @@ export function AssignHotkeyButton({ path, isDirty, busy, hotkeys, emergencyHotk
   }
   const title = !path
     ? "Save this combo and give it a hotkey"
-    : isDirty
-      ? "The hotkey runs the last saved version. Save to include your changes."
-      : "Set the hotkey that runs this combo"
+    : "Set the hotkey that runs this combo"
 
   return (
     <div className="flex items-center">

@@ -38,7 +38,7 @@ import { bindingLabel, comboName, sameComboPath } from "@/hotkeys/hotkey-mapping
 import { useGlobalHotkeys } from "@/hotkeys/use-global-hotkeys"
 import { codeToLabel } from "@/shared/keycodes"
 import { loadAlwaysOnTop } from "@/shared/persistence"
-import type { AutoStopConfig, HotkeyBinding } from "@/shared/types"
+import type { AutoStopConfig, CurrentCombo, HotkeyBinding } from "@/shared/types"
 import { BLOCKED_INPUT_MESSAGE, checkInputAccess } from "@/settings/use-input-access"
 import "./App.css"
 
@@ -134,6 +134,9 @@ function App() {
     [settings.buildSettings],
   )
 
+  // Filled in below: the hotkey hook is created before the combo-file hook.
+  const getUnsavedComboRef = useRef<(path: string) => CurrentCombo | null>(() => null)
+
   const { clearCachedCombo, registrationStatus, registrationError, unavailablePaths } = useGlobalHotkeys({
     hotkeys: settings.hotkeys,
     emergencyHotkey,
@@ -146,6 +149,7 @@ function App() {
     startCombo,
     stopAll,
     runningProfileIdRef,
+    getUnsavedCombo: (path) => getUnsavedComboRef.current(path),
   })
 
   const { recentFiles, addRecent, removeRecent, clearRecent } = useRecentFiles()
@@ -181,6 +185,9 @@ function App() {
       addRecent(path)
     },
   })
+
+  getUnsavedComboRef.current = (path) =>
+    isDirty && currentFilePath && sameComboPath(currentFilePath, path) ? getCombo() : null
 
   const { isFirstRun, markTutorialSeen } = useFirstRun()
   const [showStartup, setShowStartup] = useState(isFirstRun)
@@ -382,7 +389,6 @@ function App() {
                 runnerActive={anyRunning}
                 assignHotkey={{
                   path: currentFilePath,
-                  isDirty,
                   busy: isProcessing,
                   hotkeys: settings.hotkeys,
                   emergencyHotkey,

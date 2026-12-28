@@ -89,6 +89,7 @@ Disabled steps are removed before analysis and conversion. Playback speed scales
 - Empty/unsupported enabled key steps block running.
 - Enabled KeyDown without a later enabled KeyUp warns but does not block.
 - Live editor and file-loaded hotkey runs must both use the shared derivations.
+- A hotkey whose combo is open with unsaved edits runs the editor's version; any other combo runs from its file. Unsaved edits never enter the hotkey cache.
 
 Shared conversion rejects malformed numeric inputs; Rust validates supported keys, counts, delay bounds, and channel overlap before replacing an existing run. Injector initialization failures reject startup; worker errors and panics clear the affected channel and emit `injection-failure`.
 
